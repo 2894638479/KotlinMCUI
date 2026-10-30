@@ -32,13 +32,13 @@ fun renderQuad(
 )
 
 context(renderParam: RP)
-fun renderTriangles(vertices: FloatArray, colors: IntArray)
+fun renderTriangles(vertices: MeasureArray, colors: ColorArray)
 
 context(renderParam: RP)
-fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder)
+fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHolder)
 ```
 
-带纹理重载必须提供非空的图片引用，四边形同时必须提供 UV。`ImageHolder.empty` 仍是合法参数，表示没有图像可画，不表示无纹理绘制。三角形步长由重载固定，与资源加载结果无关。
+带纹理重载必须提供非空的图片引用，四边形同时必须提供 UV。`ImageHolder.empty` 仍是合法参数，表示没有图像可画，不表示无纹理绘制。三角形步长由重载固定，与资源加载结果无关。`MeasureArray` 目前为内部类型，`ColorArray` 尚不存在，二者的公共实现属于后续迁移工作。
 
 `fillRect`、`fillRectGradient`、`renderImage`、`fillPolygon` 继续是核心扩展函数，落到相应重载。后端实现面从两个图元方法增加为四个，其余成员本项不变。alpha 阶段直接迁移，不保留可空旧签名或兼容适配层。
 
@@ -46,20 +46,37 @@ fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder)
 |---|---|
 | 保留可空参数，运行时检查组合 | 成员最少，但无效组合仍能编译，格式判断继续依赖可空参数 |
 | 两组重载（推荐） | 签名区分绘制意图，不增加参数包装分配；代价是后端多实现两个入口 |
-| 材质、顶点布局或绘制描述对象 | 当前没有更多格式的调用需求，增加对象和协议复杂度 |
+| 材质、顶点布局或绘制描述对象 | 当前没有更多格式的调用需求，不引入通用描述体系；类型化数组不属于逐顶点对象包装 |
 
 不增加 `textured` 开关、可变 stride、offset/count 或每笔绘制的失败策略参数。已核对的核心调用使用完整数组；确有子区间需求时再评估。
 
-## 三角形数组
+## 类型化数组
+
+公共接口使用框架类型，底层继续连续存储数值：
+
+| 类型 | 底层存储 | 读写元素 |
+|---|---|---|
+| `MeasureArray` | `DoubleArray`，沿用现有 value class | `Measure` |
+| `ColorArray` | `IntArray`，新增同类 value class | `Color` |
+
+例如调用方可以写 `vertices[0] = 10.px`、`colors[0] = Color.RED`，不必手动转 Float 或取 `rgbaInt`。`x/y/u/v` 都使用 `Measure`；UV 仍是图像名义像素，数组封装不改变坐标空间。
+
+公开面先满足长度构造、初始化构造、`size`、下标读写；不公开底层原始数组。将 `MeasureArray` 改为公共类型时，原有布局工具方法保持内部可用，避免连带扩大公共 API。`ColorArray` 不复制整套集合工具。
+
+包装采用具体的 value class 类型，不使用 `Array<Color>`、`Array<Measure>` 或逐顶点对象。构造会分配底层数组，调用方应复用；图元入口不复制或重新包装整份数据。热路径使用下标访问，不经泛型集合、迭代器或可空包装；实现时以编译产物和分配测试核实没有新增逐元素或逐调用装箱。
+
+`MeasureArray` 的元素存储从原先 Float 的 4 字节增加为 Double 的 8 字节，这是实际内存代价。它保持框架的 Double 精度及未测量值语义；后端消费时直接转换到自己的 Float 顶点缓冲或传输数据，不先生成临时 `FloatArray`，也不要求 GPU 或线协议改为 Double。CPU 成本需实测，不承诺类型化后更快。
+
+## 三角形布局
 
 设 `N = colors.size`：
 
 | 重载 | 每顶点格式 | 长度要求 |
 |---|---|---|
-| 无纹理 | `x, y` | `vertices.size = 2N` |
-| 带纹理 | `x, y, u, v` | `vertices.size = 4N` |
+| 无纹理 | 两个 `Measure`：`x, y` | `vertices.size = 2N` |
+| 带纹理 | 四个 `Measure`：`x, y, u, v` | `vertices.size = 4N` |
 
-两种格式都要求 `N % 3 == 0`。每三个顶点组成一个三角形，每顶点一个 RGBA 颜色。两数组都为空是合法空绘制；不接受多余尾部、缺失颜色或不完整三角形。
+两种格式都要求 `N % 3 == 0`。每三个顶点组成一个三角形，每顶点一个 `Color`，其底层存储仍为 RGBA。两数组都为空是合法空绘制；不接受多余尾部、缺失颜色或不完整三角形。
 
 结构不匹配抛 `IllegalArgumentException`，在写入绘制命令或查询资源前检查。即使图片为空，结构错误仍须报告。长度检查用余数和除法比较，避免 `N * stride` 整数溢出。
 
@@ -106,19 +123,20 @@ fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder)
 
 设计确定后再同步迁移核心及三个后端；本草案不表示第一项已完成。
 
-1. 核心替换签名，迁移扩展、控件与测试替身；更新图元及图像注释，明确借用规则，检查重载没有引入参数包装分配。
+1. 核心提供最小公共 `MeasureArray`、`ColorArray`，替换签名并迁移扩展、控件与测试替身；更新图元及图像注释，明确借用规则，检查类型化读写和重载的分配行为。
 2. 三个后端固定格式与校验顺序、统一资源分支；Web 同步检查实际消费者，不能只改记录端。
 3. 各后端验证下表用例，再编译、测试并分别提交。像素验收覆盖资源分支与透明背景；性能优化保持暂停。
 
 | 用例 | 预期 |
 |---|---|
 | 无纹理、带纹理各一个三角形 | 按固定步长读取所有顶点和颜色 |
+| 类型化数组构造、读写及复用 | `Measure` 数值/未测量位模式、`Color` RGBA 位模式保留；重用底层存储 |
 | 两空数组 | 无绘制、无异常 |
 | 多余尾部、数据不足、颜色数不匹配、非三倍顶点数 | 调用异常，未写入该笔命令 |
 | 结构错误且图片为空 | 同样报告结构错误 |
 | 空图片、尚未就绪 | 不新增可见像素，不出现颜色矩形或误读 UV |
 | 确认失败、来源不支持、标识无效 | 不因资源错误抛出调用异常；缺图纹理按原参数绘制 |
-| 带纹理数组经历未就绪、可用、失败 | 始终按四个 float 解释，无几何跳变 |
+| 带纹理数组经历未就绪、可用、失败 | 始终按四个 `Measure` 解释，无几何跳变 |
 | NaN、无穷、Float 转换溢出、无效名义尺寸 | 跳过整笔，无部分命令或除零 |
 | 合法越界 UV | 不被输入校验拒绝；采样效果留待后续项目验收 |
 | 调用返回后修改数组及 `MutRect`，再重放 | 已录制的几何、UV、颜色不变 |
