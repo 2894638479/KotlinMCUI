@@ -212,15 +212,45 @@ interface DslRootRenderer<RP> {
     fun renderDefaultBackground(rect: Rect)
 
     /**
-     * Execute [block] with rendering clipped to [rect].
-     * Nested scissor calls should intersect with the current clip region.
+     * Execute [block] with all drawing clipped to [rect] in the current local coordinates.
+     *
+     * At entry, snapshot the four edges and map all four corners through the complete local-to-output
+     * transform, including GUI scaling and any projective part. Intersect the resulting quadrilateral
+     * with the existing output-space clip. This region is frozen: inner transforms and later writes
+     * to a mutable [rect] do not move it. Each nested clip uses its own entry transform.
+     *
+     * Final coverage must follow the true shape under rotation, shear, reflection and valid positive-w
+     * perspective. A bounding box may accelerate rejection but cannot replace that shape. All drawing
+     * obeys the clip, including text, decorations, widget backgrounds, items and native pipelines.
+     * Clipping preserves source colour/UV fields, draw order and blending against the existing target;
+     * it does not turn the scope into a transparent isolated group.
+     *
+     * The clip is empty if the rectangle has nonpositive extents, an edge or extent is
+     * unmeasured/nonfinite or overflows Float, the entry transform is nonfinite or singular, or any
+     * corner has w <= 0. Empty clips suppress all drawing, never fall back to unclipped output, and
+     * remain empty under nested clips. [block] still executes exactly once.
+     *
+     * Restore the previous state in finally on normal or exceptional exit, propagating the same
+     * exception. Recorders must emit balanced push/pop commands even on exception; already executed
+     * draws need not roll back. Deferred draws retain their call-time clip. Scope transitions may
+     * submit queued batches; one submission per primitive is not required.
+     *
+     * Precision concerns geometric coverage; floating-point, rasterisation and outer-edge
+     * antialiasing differences are permitted. No cross-platform equality of edge or glyph pixels is
+     * required. Native content need not gain projective geometry support to obey this clip.
      */
     context(renderParam: RP)
     fun withScissor(rect: Rect, block: () -> Unit)
 
     /**
-     * Execute [block] with the given transform matrix applied.
-     * Nested transform calls should compose with the current transform.
+     * Execute [block] with [transform] composed onto the current transform.
+     *
+     * Composition is outer * inner: the innermost transform acts first. Existing output-space clips
+     * stay fixed; any [withScissor] entered inside uses the composed transform at its own entry.
+     * [block] executes exactly once. Restore the previous state in finally on normal or exceptional
+     * exit and propagate the same exception. Recorders emit balanced push/pop commands; already
+     * executed draws need not roll back. An invalid transform must never widen an existing clip;
+     * a new clip entered under a nonfinite or singular transform is empty.
      */
     context(renderParam: RP)
     fun withTransform(transform: Transform, block: () -> Unit)
