@@ -6,6 +6,8 @@ import io.github.u2894638479.kotlinmcui.image.ImageHolder
 import io.github.u2894638479.kotlinmcui.image.ImageSource
 import io.github.u2894638479.kotlinmcui.image.ImageStrategy
 import io.github.u2894638479.kotlinmcui.math.Color
+import io.github.u2894638479.kotlinmcui.math.ColorArray
+import io.github.u2894638479.kotlinmcui.math.MeasureArray
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.math.rect.Rect
 import io.github.u2894638479.kotlinmcui.math.transform.Transform
@@ -34,16 +36,24 @@ class RenderPrimitiveAllocationTest {
     private object Counting : DslRootRenderer<Unit> {
         var quads = 0
         var triangles = 0
-        var lastVertices: FloatArray? = null
+        var lastVertices: DoubleArray? = null
         var lastColors: IntArray? = null
         override val guiScale = 1.0
-        context(renderParam: Unit) override fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder?) {
-        lastVertices = vertices
-        lastColors = colors
-        triangles++
-    }
+        context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray) {
+            lastVertices = vertices.raw
+            lastColors = colors.raw
+            triangles++
+        }
+        context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHolder) {
+            lastVertices = vertices.raw
+            lastColors = colors.raw
+            triangles++
+        }
         context(renderParam: Unit) override fun renderQuad(
-            rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color, image: ImageHolder?, uv: Rect?
+            rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color
+        ) { quads++ }
+        context(renderParam: Unit) override fun renderQuad(
+            rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color, image: ImageHolder, uv: Rect
         ) { quads++ }
         context(renderParam: Unit, ctx: DslScaleContext) override fun renderButton(rect: Rect, highlighted: Boolean, active: Boolean, color: Color) {}
         context(renderParam: Unit, ctx: DslScaleContext) override fun renderSlot(rect: Rect) {}
@@ -129,27 +139,27 @@ class RenderPrimitiveAllocationTest {
     }
 
     /**
-     * The triangle swatch of `Colors.ColorSquare` is the framework's own call site for
-     * `renderTriangles`, and it is redrawn every frame while the picker is on screen. It
+     * The triangle swatch of the colour palettes is the framework's own call site for
+     * `renderTriangles`, and it is redrawn every frame while a picker is on screen. It
      * used to build both arrays on every call — the same per-draw garbage the quad path
      * was changed to avoid, only on the other primitive. Reusing the buffers is what makes
-     * this measurable: the assertion is that the arrays the backend receives are the
+     * this measurable: the assertion is that the backing arrays the backend receives are the
      * *same* objects across draws, which a per-call rebuild cannot satisfy.
      */
     @Test
-    fun `the ColorSquare palette triangle reuses its buffers instead of rebuilding them`() {
+    fun `the palette triangles reuse their typed buffers instead of rebuilding them`() {
         assumeTrue(bean.isThreadAllocatedMemorySupported, "this JVM cannot report per-thread allocation")
 
-        // The scratch buffers of one root, which is what `Colors.ColorSquare` hands to `renderTriangles`
+        // The scratch buffers of one root, which is what the colour palette triangle hands to `renderTriangles`
         // every frame.
         val root = io.github.u2894638479.kotlinmcui.integration.TestRoot.newRoot()
         val vertices = root.triangleVertices
         val colors = root.triangleColors
         fun drawPaletteTriangle() {
-            vertices[0] = 60f; vertices[1] = 20f
-            vertices[2] = 10f; vertices[3] = 60f
-            vertices[4] = 110f; vertices[5] = 60f
-            colors[0] = Color.RED.rgbaInt; colors[1] = Color.GREEN.rgbaInt; colors[2] = Color.BLUE.rgbaInt
+            vertices[0] = 60.px; vertices[1] = 20.px
+            vertices[2] = 10.px; vertices[3] = 60.px
+            vertices[4] = 110.px; vertices[5] = 60.px
+            colors[0] = Color.RED; colors[1] = Color.GREEN; colors[2] = Color.BLUE
             kotlin.context(Counting, Unit) { Counting.renderTriangles(vertices, colors) }
         }
 
@@ -158,7 +168,7 @@ class RenderPrimitiveAllocationTest {
 
         assertTrue(Counting.triangles > before, "every draw must reach the backend")
         assertTrue(bytes < limit, "a palette triangle draw allocated ${"%.1f".format(bytes)} B/call")
-        assertSame(vertices, Counting.lastVertices, "the framework must keep handing over the same buffer")
-        assertSame(colors, Counting.lastColors, "the framework must keep handing over the same buffer")
+        assertSame(vertices.raw, Counting.lastVertices, "the framework must keep handing over the same storage")
+        assertSame(colors.raw, Counting.lastColors, "the framework must keep handing over the same storage")
     }
 }

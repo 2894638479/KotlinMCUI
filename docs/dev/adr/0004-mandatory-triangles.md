@@ -10,8 +10,10 @@
 
 ```kotlin
 context(renderParam: RP)
-fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder? = null)
+fun renderTriangles(vertices: MeasureArray, colors: ColorArray)
 ```
+
+后续的[图元输入设计](../render-primitive-input)把这一成员收敛为无纹理与带纹理两个重载；强制实现与零分配约束不变，连续数组改用 `MeasureArray` 与 `ColorArray`。
 
 `DslBackendTriangles` 接口与 `triangles()` 扩展一并删除；便捷扩展 `fillPolygon` 改为挂在 `DslBackendRenderer` 上。
 

@@ -97,16 +97,21 @@ override val focusable get() = true
 先水平布局再竖直布局的原因是`TextAutoFold`需要先确定宽度，才知道高度。如果反过来调用，会导致`outerMinHeight`不能正确计算。
 
 ## 画矩形以外的形状
-框架有两个绘制原语：四边形与三角形列表。矩形、贴图、九宫格都由四边形表达，**任意三角形与多边形不在其中**——仿射映射只能把矩形映成平行四边形：
+框架有两个绘制原语：四边形与三角形列表。矩形、贴图、九宫格都由四边形表达，**任意三角形与多边形不在其中**——仿射映射只能把矩形映成平行四边形。四边形与三角形列表各有无纹理、带纹理两个重载，格式由重载固定：
 
 ```kotlin
 context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
 override fun <RP> render() {
     // 凸多边形：一个顶点一种颜色，内部展开成三角扇
     backend.fillPolygon(points, colors)
-    // 任意三角形表：每三个顶点一个三角形，`vertices`每顶点 2 个 float
+    // 任意三角形表：每三个顶点一个三角形，`vertices`每顶点 2 个 Measure
+    val vertices = MeasureArray(6)
+    val colors = ColorArray(3)
+    vertices[0] = 0.px
+    // ...
     backend.renderTriangles(vertices, colors)
+    // 带纹理时每顶点 4 个 Measure（x, y, u, v），并传入非空图片
 }
 ```
 
-`fillPolygon`每次调用都会重建数组，适合偶尔绘制的图形；每帧都画的多边形应当自己复用`renderTriangles`的数组。
+`fillPolygon`每次调用都会重建类型化数组，适合偶尔绘制的图形；每帧都画的多边形应当自己复用`MeasureArray`与`ColorArray`。顶点和颜色只在调用期间有效，延迟后端必须自己拷一份。

@@ -3,6 +3,8 @@ package io.github.u2894638479.kotlinmcui.image
 import io.github.u2894638479.kotlinmcui.backend.DslRootRenderer
 import io.github.u2894638479.kotlinmcui.context.DslScaleContext
 import io.github.u2894638479.kotlinmcui.math.Color
+import io.github.u2894638479.kotlinmcui.math.ColorArray
+import io.github.u2894638479.kotlinmcui.math.MeasureArray
 import io.github.u2894638479.kotlinmcui.math.align.Alignment
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.math.rect.Rect
@@ -31,13 +33,23 @@ class ImageStrategyTest {
     private object Recording : DslRootRenderer<Unit> {
         val quads = mutableListOf<Quad>()
         override val guiScale = 1.0
-        context(renderParam: Unit) override fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder?) {}
+        context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray) {}
+        context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHolder) {}
         context(renderParam: Unit) override fun renderQuad(
-            rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color, image: ImageHolder?, uv: Rect?
+            rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color
         ) {
             quads += Quad(
                 listOf(rect.left.raw, rect.top.raw, rect.right.raw, rect.bottom.raw),
-                uv?.let { listOf(it.left.raw, it.top.raw, it.right.raw, it.bottom.raw) },
+                null,
+                listOf(lt.rgbaInt, rt.rgbaInt, lb.rgbaInt, rb.rgbaInt),
+            )
+        }
+        context(renderParam: Unit) override fun renderQuad(
+            rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color, image: ImageHolder, uv: Rect
+        ) {
+            quads += Quad(
+                listOf(rect.left.raw, rect.top.raw, rect.right.raw, rect.bottom.raw),
+                listOf(uv.left.raw, uv.top.raw, uv.right.raw, uv.bottom.raw),
                 listOf(lt.rgbaInt, rt.rgbaInt, lb.rgbaInt, rb.rgbaInt),
             )
         }

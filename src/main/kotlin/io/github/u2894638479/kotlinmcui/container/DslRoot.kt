@@ -8,6 +8,8 @@ import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.component.FocusSource
 import io.github.u2894638479.kotlinmcui.entry.DslEntryLoader
 import io.github.u2894638479.kotlinmcui.identity.DslId
+import io.github.u2894638479.kotlinmcui.math.ColorArray
+import io.github.u2894638479.kotlinmcui.math.MeasureArray
 import io.github.u2894638479.kotlinmcui.math.rect.MutRect
 import io.github.u2894638479.kotlinmcui.prop.PropertyLifeScope
 import kotlinx.coroutines.CoroutineScope
@@ -104,8 +106,8 @@ class DslRoot(
      * single draw call, and two roots may be rendering on two threads at the same moment. Sharing one
      * pair would let one root's fill land between another's fill and its `renderTriangles` call.
      */
-    internal val triangleVertices = FloatArray(6)
-    internal val triangleColors = IntArray(3)
+    internal val triangleVertices = MeasureArray(6)
+    internal val triangleColors = ColorArray(3)
 
     /**
      * The session slots of this root: keyed by the bare key, shared by every screen mounted here.

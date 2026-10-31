@@ -2,59 +2,77 @@ package io.github.u2894638479.kotlinmcui.math
 
 import kotlin.experimental.ExperimentalTypeInference
 
+/**
+ * A compact array of [Measure] values backed by a `DoubleArray`.
+ *
+ * Use it for geometry that changes every frame: a [size][size] constructor creates the storage once,
+ * and typed indexing avoids a temporary `FloatArray` or an `Array<Measure>` for each draw. The raw
+ * storage is intentionally not public.
+ *
+ * Arrays passed to the renderer are borrowed only for the duration of that call.
+ */
 @JvmInline
-internal value class MeasureArray private constructor(internal val raw: DoubleArray) {
-    constructor(size: Int):this(DoubleArray(size))
-    constructor(size: Int,init:(Int)-> Measure):this(DoubleArray(size){ init(it).raw })
-    operator fun get(index:Int) = Measure.ofRaw(raw[index])
-    operator fun set(index:Int,value: Measure) = raw.set(index,value.raw)
+public value class MeasureArray private constructor(internal val raw: DoubleArray) {
+    /** Allocates [size] zero measures. */
+    public constructor(size: Int) : this(DoubleArray(size))
+
+    /** Allocates [size] measures, taking each element from [init]. */
+    public constructor(size: Int, init: (Int) -> Measure) : this(DoubleArray(size) { init(it).raw })
+
+    /** The number of measures. */
+    public val size: Int get() = raw.size
+
+    public operator fun get(index: Int): Measure = Measure.ofRaw(raw[index])
+    public operator fun set(index: Int, value: Measure) {
+        raw[index] = value.raw
+    }
+
     @JvmInline
-    value class Iterator(private val doubleIterator: DoubleIterator): kotlin.collections.Iterator<Measure> {
+    internal value class Iterator(private val doubleIterator: DoubleIterator) : kotlin.collections.Iterator<Measure> {
         override fun next() = doubleIterator.next().px
         override fun hasNext() = doubleIterator.hasNext()
     }
-    operator fun iterator(): kotlin.collections.Iterator<Measure> = Iterator(raw.iterator())
-    val size get() = raw.size
-    fun isEmpty() = raw.isEmpty()
-    fun isNotEmpty() = raw.isNotEmpty()
-    fun clone() = MeasureArray(raw.clone())
-    fun sum() = raw.sum().px
-    fun average() = raw.average().px
-    fun first() = raw.first().px
-    fun last() = raw.last().px
-    fun firstOrNull() = raw.firstOrNull()?.px
-    fun lastOrNull() = raw.lastOrNull()?.px
-    inline fun first(predicate:(Measure) -> Boolean) = raw.first { predicate(Measure.ofRaw(it)) }.px
-    inline fun last(predicate:(Measure) -> Boolean) = raw.last { predicate(Measure.ofRaw(it)) }.px
-    inline fun firstOrNull(predicate: (Measure) -> Boolean) = raw.firstOrNull { predicate(Measure.ofRaw(it)) }?.px
-    inline fun lastOrNull(predicate: (Measure) -> Boolean) = raw.lastOrNull { predicate(Measure.ofRaw(it)) }?.px
-    inline fun <R> map(transform: (Measure) -> R) = raw.map { transform(Measure.ofRaw(it)) }
-    inline fun forEach(action:(Measure)-> Unit) = raw.forEach { action(it.px) }
-    fun getOrNull(index:Int) = raw.getOrNull(index)?.px
-    fun getOrElse(index:Int,defaultValue:(Int)-> Measure) = raw.getOrElse(index) { defaultValue(it).raw }
-    val lastIndex get() = raw.lastIndex
-    val indices get() = raw.indices
-    fun fill(element: Measure, fromIndex: Int = 0, toIndex: Int = size) = raw.fill(element.raw,fromIndex,toIndex)
-    fun asSequence() = if(isEmpty()) emptySequence() else Sequence { iterator() }
-    fun any(predicate: (Measure) -> Boolean) = raw.any { predicate(Measure.ofRaw(it)) }
-    fun asList(): List<Measure> = object : AbstractList<Measure>(), RandomAccess {
+    internal operator fun iterator(): kotlin.collections.Iterator<Measure> = Iterator(raw.iterator())
+    internal fun isEmpty() = raw.isEmpty()
+    internal fun isNotEmpty() = raw.isNotEmpty()
+    internal fun clone() = MeasureArray(raw.clone())
+    internal fun sum() = raw.sum().px
+    internal fun average() = raw.average().px
+    internal fun first() = raw.first().px
+    internal fun last() = raw.last().px
+    internal fun firstOrNull() = raw.firstOrNull()?.px
+    internal fun lastOrNull() = raw.lastOrNull()?.px
+    internal inline fun first(predicate:(Measure) -> Boolean) = raw.first { predicate(Measure.ofRaw(it)) }.px
+    internal inline fun last(predicate:(Measure) -> Boolean) = raw.last { predicate(Measure.ofRaw(it)) }.px
+    internal inline fun firstOrNull(predicate: (Measure) -> Boolean) = raw.firstOrNull { predicate(Measure.ofRaw(it)) }?.px
+    internal inline fun lastOrNull(predicate: (Measure) -> Boolean) = raw.lastOrNull { predicate(Measure.ofRaw(it)) }?.px
+    internal inline fun <R> map(transform: (Measure) -> R) = raw.map { transform(Measure.ofRaw(it)) }
+    internal inline fun forEach(action:(Measure) -> Unit) = raw.forEach { action(it.px) }
+    internal fun getOrNull(index:Int) = raw.getOrNull(index)?.px
+    internal fun getOrElse(index:Int,defaultValue:(Int)-> Measure) = raw.getOrElse(index) { defaultValue(it).raw }
+    internal val lastIndex get() = raw.lastIndex
+    internal val indices get() = raw.indices
+    internal fun fill(element: Measure, fromIndex: Int = 0, toIndex: Int = size) = raw.fill(element.raw,fromIndex,toIndex)
+    internal fun asSequence() = if(isEmpty()) emptySequence() else Sequence { iterator() }
+    internal fun any(predicate: (Measure) -> Boolean) = raw.any { predicate(Measure.ofRaw(it)) }
+    internal fun asList(): List<Measure> = object : AbstractList<Measure>(), RandomAccess {
         override val size get() = this@MeasureArray.size
         override fun get(index: Int) = this@MeasureArray[index]
         override fun isEmpty() = this@MeasureArray.isEmpty()
     }
 
-    fun toList(): List<Measure> = raw.map { it.px }
+    internal fun toList(): List<Measure> = raw.map { it.px }
 
-    inline fun indexOfFirst(predicate: (Measure) -> Boolean): Int = raw.indexOfFirst { predicate(Measure.ofRaw(it)) }
+    internal inline fun indexOfFirst(predicate: (Measure) -> Boolean): Int = raw.indexOfFirst { predicate(Measure.ofRaw(it)) }
 
-    inline fun indexOfLast(predicate: (Measure) -> Boolean): Int = raw.indexOfLast { predicate(Measure.ofRaw(it)) }
+    internal inline fun indexOfLast(predicate: (Measure) -> Boolean): Int = raw.indexOfLast { predicate(Measure.ofRaw(it)) }
 
-    fun filter(predicate: (Measure) -> Boolean): MeasureArray {
+    internal fun filter(predicate: (Measure) -> Boolean): MeasureArray {
         val list = raw.filter { predicate(Measure.ofRaw(it)) }
         return MeasureArray(list.size) { i -> list[i].px }
     }
 
-    fun contains(element: Measure): Boolean = raw.any { it == element.raw }
+    internal fun contains(element: Measure): Boolean = raw.any { it == element.raw }
 }
 
 @OptIn(ExperimentalTypeInference::class)

@@ -11,7 +11,9 @@ import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.image.ImageHolder
 import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.math.Color
+import io.github.u2894638479.kotlinmcui.math.ColorArray
 import io.github.u2894638479.kotlinmcui.math.Measure
+import io.github.u2894638479.kotlinmcui.math.MeasureArray
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.math.rect.Rect
@@ -84,7 +86,7 @@ internal object TestBackend : DslRootRenderer<Unit> by TestRenderer, DslRootScre
 // ── Renderer ─────────────────────────────────────────────────────────────────
 
 /** One recorded [DslRootRenderer.renderTriangles] call, for tests that assert geometry. */
-internal class Triangles(val vertices: FloatArray, val colors: IntArray, val image: ImageHolder?)
+internal class Triangles(val vertices: DoubleArray, val colors: IntArray, val image: ImageHolder?)
 
 /** Every `renderTriangles` call the fake backend received, in order. */
 internal val recordedTriangles = mutableListOf<Triangles>()
@@ -92,10 +94,16 @@ internal val recordedTriangles = mutableListOf<Triangles>()
 internal object TestRenderer : DslRootRenderer<Unit> {
     override val guiScale = 1.0
     context(renderParam: Unit) override fun renderQuad(
-        rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color, image: ImageHolder?, uv: Rect?
+        rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color
     ) {}
-    context(renderParam: Unit) override fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder?) {
-        recordedTriangles += Triangles(vertices.copyOf(), colors.copyOf(), image)
+    context(renderParam: Unit) override fun renderQuad(
+        rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color, image: ImageHolder, uv: Rect
+    ) {}
+    context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray) {
+        recordedTriangles += Triangles(vertices.raw.copyOf(), colors.raw.copyOf(), null)
+    }
+    context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHolder) {
+        recordedTriangles += Triangles(vertices.raw.copyOf(), colors.raw.copyOf(), image)
     }
     context(renderParam: Unit, ctx: DslScaleContext) override fun renderButton(rect: Rect, highlighted: Boolean, active: Boolean, color: Color) {}
     context(renderParam: Unit, ctx: DslScaleContext) override fun renderSlot(rect: Rect) {}

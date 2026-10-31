@@ -3,7 +3,9 @@ package io.github.u2894638479.kotlinmcui.backend
 import io.github.u2894638479.kotlinmcui.context.DslScaleContext
 import io.github.u2894638479.kotlinmcui.image.ImageHolder
 import io.github.u2894638479.kotlinmcui.math.Color
+import io.github.u2894638479.kotlinmcui.math.ColorArray
 import io.github.u2894638479.kotlinmcui.math.Measure
+import io.github.u2894638479.kotlinmcui.math.MeasureArray
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.math.rect.Rect
@@ -21,17 +23,22 @@ class TrianglePrimitiveTest {
 
     /** A renderer that records the triangle list it was handed; everything else is a stub. */
     private class Recorder : DslRootRenderer<Unit> by Plain {
-        var vertices: FloatArray? = null
+        var vertices: DoubleArray? = null
         var colors: IntArray? = null
-        var image: ImageHolder? = null
+        var textured = false
         var calls = 0
 
         context(renderParam: Unit)
-        override fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder?) {
+        override fun renderTriangles(vertices: MeasureArray, colors: ColorArray) {
             calls++
-            this.vertices = vertices
-            this.colors = colors
-            this.image = image
+            this.vertices = DoubleArray(vertices.size) { vertices[it].raw }
+            this.colors = IntArray(colors.size) { colors[it].rgbaInt }
+        }
+
+        context(renderParam: Unit)
+        override fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHolder) {
+            textured = true
+            renderTriangles(vertices, colors)
         }
     }
 
@@ -47,7 +54,7 @@ class TrianglePrimitiveTest {
 
         assertEquals(1, recorder.calls, "one call, whatever the vertex count")
         assertContentEquals(
-            floatArrayOf(0f, 0f, 10f, 0f, 10f, 10f, 0f, 0f, 10f, 10f, 0f, 10f),
+            doubleArrayOf(0.0, 0.0, 10.0, 0.0, 10.0, 10.0, 0.0, 0.0, 10.0, 10.0, 0.0, 10.0),
             recorder.vertices!!,
             "two triangles, each starting from the apex",
         )
@@ -59,7 +66,7 @@ class TrianglePrimitiveTest {
             recorder.colors!!,
             "the colours follow the vertices",
         )
-        assertNull(recorder.image, "the convenience form is untextured")
+        assertFalse(recorder.textured, "the convenience form is untextured")
     }
 
     @Test
@@ -68,7 +75,7 @@ class TrianglePrimitiveTest {
 
         recorder.polygon(square.take(3), squareColors.take(3))
 
-        assertContentEquals(floatArrayOf(0f, 0f, 10f, 0f, 10f, 10f), recorder.vertices!!)
+        assertContentEquals(doubleArrayOf(0.0, 0.0, 10.0, 0.0, 10.0, 10.0), recorder.vertices!!)
         assertEquals(3, recorder.colors!!.size)
     }
 
@@ -82,6 +89,30 @@ class TrianglePrimitiveTest {
         )
 
         assertEquals(0, recorder.calls, "an unmeasured coordinate must skip the draw, not draw at zero")
+    }
+
+    @Test
+    fun `nonfinite and Float-overflowing vertices draw nothing`() {
+        val recorder = Recorder()
+
+        recorder.polygon(
+            listOf(
+                Position(0.px, 0.px),
+                Position(Double.POSITIVE_INFINITY.px, 0.px),
+                Position(10.px, 10.px),
+            ),
+            squareColors.take(3),
+        )
+        recorder.polygon(
+            listOf(
+                Position(0.px, 0.px),
+                Position(Measure.ofRaw(1e40), 0.px),
+                Position(10.px, 10.px),
+            ),
+            squareColors.take(3),
+        )
+
+        assertEquals(0, recorder.calls, "both invalid coordinate sets must skip the whole draw")
     }
 
     @Test
@@ -103,9 +134,13 @@ class TrianglePrimitiveTest {
     private object Plain : DslRootRenderer<Unit> {
         override val guiScale = 1.0
         context(renderParam: Unit) override fun renderQuad(
-            rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color, image: ImageHolder?, uv: Rect?
+            rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color
         ) {}
-        context(renderParam: Unit) override fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder?) {}
+        context(renderParam: Unit) override fun renderQuad(
+            rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color, image: ImageHolder, uv: Rect
+        ) {}
+        context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray) {}
+        context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHolder) {}
         context(renderParam: Unit, ctx: DslScaleContext) override fun renderButton(rect: Rect, highlighted: Boolean, active: Boolean, color: Color) {}
         context(renderParam: Unit, ctx: DslScaleContext) override fun renderSlot(rect: Rect) {}
         context(renderParam: Unit, ctx: DslScaleContext) override fun renderContainer(rect: Rect) {}

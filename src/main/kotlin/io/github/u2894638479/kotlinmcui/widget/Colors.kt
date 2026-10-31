@@ -17,7 +17,9 @@ import io.github.u2894638479.kotlinmcui.input.KeyModifiers
 import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.math.Axis
 import io.github.u2894638479.kotlinmcui.math.Color
+import io.github.u2894638479.kotlinmcui.math.ColorArray
 import io.github.u2894638479.kotlinmcui.math.Measure
+import io.github.u2894638479.kotlinmcui.math.MeasureArray
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.scroll.Scroller
 import io.github.u2894638479.kotlinmcui.math.px
@@ -201,11 +203,11 @@ private fun <RP> DslRootRenderer<RP>.paletteMarker(rect: Rect, x: Double, y: Dou
 }
 
 /** The apex, bottom-left and bottom-right of [rect], written into [out] as the triangle-list primitive wants them. */
-private fun Rect.writeTriangleVertices(out: FloatArray) {
-    val left = left.pixelsOrElse { 0f }
-    val right = right.pixelsOrElse { 0f }
-    val top = top.pixelsOrElse { 0f }
-    val bottom = bottom.pixelsOrElse { 0f }
+private fun Rect.writeTriangleVertices(out: MeasureArray) {
+    val left = this.left
+    val right = this.right
+    val top = this.top
+    val bottom = this.bottom
     out[0] = (left + right) / 2
     out[1] = top
     out[2] = left
@@ -222,13 +224,15 @@ private fun Rect.writeTriangleVertices(out: FloatArray) {
 context(backend: DslRootRenderer<RP>, renderParam: RP)
 private fun <RP> DslRootRenderer<RP>.paletteTriangle(
     rect: Rect, apex: Color, left: Color, right: Color,
-    vertices: FloatArray, colors: IntArray,
+    vertices: MeasureArray, colors: ColorArray,
 ) {
-    if(rect.width <= 0.px || rect.height <= 0.px) return
+    val width = rect.width
+    val height = rect.height
+    if(!width.isFinite || !height.isFinite || width <= 0.px || height <= 0.px) return
     rect.writeTriangleVertices(vertices)
-    colors[0] = apex.rgbaInt
-    colors[1] = left.rgbaInt
-    colors[2] = right.rgbaInt
+    colors[0] = apex
+    colors[1] = left
+    colors[2] = right
     this.renderTriangles(vertices,colors)
 }
 

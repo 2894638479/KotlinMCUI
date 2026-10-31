@@ -16,8 +16,8 @@ class RootTriangleBufferTest {
         val first = TestRoot.newRoot()
         val second = TestRoot.newRoot()
 
-        assertNotSame(first.triangleVertices, second.triangleVertices, "vertices must not be shared between roots")
-        assertNotSame(first.triangleColors, second.triangleColors, "colours must not be shared between roots")
+        assertNotSame(first.triangleVertices.raw, second.triangleVertices.raw, "vertices must not be shared between roots")
+        assertNotSame(first.triangleColors.raw, second.triangleColors.raw, "colours must not be shared between roots")
         assertEquals(6, first.triangleVertices.size)
         assertEquals(3, first.triangleColors.size)
     }

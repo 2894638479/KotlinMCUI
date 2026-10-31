@@ -77,7 +77,7 @@ fun TestBackendRenderPage() = ScrollableColumn {
             Spacer(Modifier.size(50.scaled,24.scaled),"outline").outline(color = Color(255,200,60))
         }
     }
-    Section("quad + 贴图：clip / repeatUV / nineSlice（renderQuad(image)）") {
+    Section("quad + 贴图：clip / repeatUV / nineSlice（renderQuad 带纹理重载）") {
         Row {
             Image(Modifier.size(24.scaled,24.scaled),imageResource("minecraft:textures/block/dirt.png",16.px,16.px),id = "img-clip")
             Spacer(Modifier.width(6.scaled)) {}

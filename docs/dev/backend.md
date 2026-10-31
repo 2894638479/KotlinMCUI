@@ -27,7 +27,7 @@ parent: Dev
 
 `DslScreenHolder<SC>` **不属于**上面任何一个，它是 `create()` 的返回值，负责持有平台侧 screen 对象并实现 `show()`。
 
-抽象成员总数为三十余个：渲染接口里的绘制成员是 `renderQuad` 与 `renderTriangles` **两个**，纯色矩形、渐变矩形、贴图矩形都是 `renderQuad` 的**扩展函数**（不额外分配）。它们是扩展而不是接口成员，因此没法被覆写——后端想要平台自己的快速路径（例如原生的实心矩形填充），就在 `renderQuad` 里判断"无纹理且四角同色"，这样所有调用方一起受益。
+抽象成员总数为三十余个：渲染接口的绘制成员是**四个重载**——四边形与三角形列表各有无纹理、带纹理两种形式。纯色矩形、渐变矩形、贴图矩形都是四边形的**扩展函数**（不额外分配）。它们是扩展而不是接口成员，因此没法被覆写——后端想要平台自己的快速路径（例如原生的实心矩形填充），就在无纹理四边形重载里判断，这样所有调用方一起受益。
 
 ## 启动顺序：`DslRuntime`
 进程级只有元数据与一组平台工具，分两段，框架为这两段各提供一个入口，模组与后端都不再自己拼接顺序：
@@ -68,20 +68,22 @@ val root = DslRoot(input, renderer, screenFactory, rootUtils)
 预览是工具，不是进程事实：`DslPreview.start(root)`，**显式调用**，画进你给的那个根。平台发布不会再顺带触发它。
 
 ## 渲染原语与不变量
-框架要求后端实现**两个绘制成员**：下面的 `renderQuad` 与任意多边形的 `renderTriangles`。矩形是绝大多数内容的形状，多边形只有圆、圆角一类需要逼近时才用。
+框架要求后端实现**四个绘制重载**：四边形与任意多边形的三角形列表，各自分无纹理、带纹理。矩形是绝大多数内容的形状，多边形只有圆、圆角一类需要逼近时才用。
 
 ```kotlin
-fun renderQuad(
-    rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color,
-    image: ImageHolder? = null, uv: Rect? = null,
-)
+fun renderQuad(rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color)
+fun renderQuad(rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color, image: ImageHolder, uv: Rect)
+fun renderTriangles(vertices: MeasureArray, colors: ColorArray)
+fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHolder)
 ```
 
-四个角依次是左上、右上、左下、右下，画成 `(lt, rt, lb)` 与 `(rt, rb, lb)` 两个三角形；省略 `image`/`uv` 就是纯色或渐变填充，带上则是贴图（`uv` 给出图像像素空间里的源矩形，九宫格与平铺靠越界 UV 加环绕模式表达）。
+四个角依次是左上、右上、左下、右下，画成 `(lt, rt, lb)` 与 `(rt, rb, lb)` 两个三角形。四边形要么完全无纹理，要么同时给出非空 `image` 与 `uv`；`ImageHolder.empty` 是合法的“没有图像”输入，不会变成无纹理。`uv` 给出图像像素空间里的源矩形，九宫格与平铺靠越界 UV 加环绕模式表达，后端不得钳制。
 
-**这个原语必须保持零分配，这是它的设计约束而不是巧合。** 参数全是 value class 或已有引用，所以框架侧的三种矩形方法自身不产生垃圾。它原本的形态是"传一个顶点列表 `List<Pair<Position, Color>>`"：`Position` 是普通类、`Color` 与 `Measure` 是 value class，装进泛型集合就会逐个装箱，实测每次纯色矩形分配 **648 B**、每次贴图矩形 **1056 B**（约 25 个对象）。九宫格一次绘制要发 9 个贴图矩形、可编辑文本的选区是**每个选中字符一个矩形**，这些调用点会把单次成本成倍放大。因此不要再引入用集合表达顶点的图元。
+三角形使用 `MeasureArray`（底层 `DoubleArray`）与 `ColorArray`（底层 `IntArray`），没有逐顶点对象。设 `N = colors.size`：无纹理每顶点 `x, y`，要求 `vertices.size == 2N`；带纹理每顶点 `x, y, u, v`，要求 `vertices.size == 4N`；两者都要求 `N % 3 == 0`，两数组为空是合法空绘制。结构不匹配在查资源、写命令前抛 `IllegalArgumentException`，即使图片为空也一样。详见[图元输入设计](render-primitive-input)。
 
-任意多边形走同一个接口的第二个成员 `renderTriangles`（见[渲染](render)）：它是必实现的，组件直接调用，没有"取不到就不画"的分支。实现它时要注意延迟绘制必须把调用方的数组拷一份——`renderQuad` 的顶点数固定，可以放进字段，而三角形个数不固定。
+**四边形重载必须保持零分配，这是设计约束而不是巧合。** 参数全是 value class 或已有引用，所以框架侧的矩形与贴图方法自身不产生垃圾。四边形最初用“顶点列表 `List<Pair<Position, Color>>`”：`Position` 是普通类、`Color` 与 `Measure` 是 value class，装进泛型集合就会逐个装箱，实测每次纯色矩形分配 **648 B**、每次贴图矩形 **1056 B**（约 25 个对象）。九宫格一次绘制要发 9 个贴图矩形、可编辑文本的选区是**每个选中字符一个矩形**，这些调用点会把单次成本成倍放大。因此不要再引入用集合表达顶点的图元。
+
+三角形列表同样不应在框架侧逐帧重建数组。延迟绘制必须把调用方借用的数据拷一份；`renderQuad` 的顶点数固定，可以放进字段，而三角形个数不固定。数值无效时整笔跳过；带纹理重载的空/待就绪与确认失败分支见[图元输入设计](render-primitive-input)。
 
 由此带来几条必须遵守的契约：
 
@@ -148,12 +150,12 @@ UI 构建状态是线程受限的：`DslContext` 记录创建它的线程，所�
 **写 `local` / `stable` 只允许发生在该根的渲染线程上；从别处改，走 `DslRoot.post`。** 那两个存储是普通映射、不是并发容器，跨线程写就是数据竞态——`post` 只是把块交给根线程，并不把错误的写法变安全。`DslRootUtils.isOnSessionThread` 回答"我是不是已经在那个线程上"，`post(block)` 已经在则**内联执行**（否则会等自己），否则投到 `sessionScope`；两条路径都**不吞异常**。跨线程投递除调度器队列外**没有顺序保证**，不要拿它和帧循环排顺序。`post` 与 `sessionScope` 都不是接口成员——接口只有后端必须提供的两个事实。
 
 ## 写一个最小后端
-必须实现的成员分布大致是：渲染接口十余个（缩放、`renderQuad`、`renderTriangles`、原版风格的按钮/槽位/容器/提示底纹/物品/默认背景、裁剪、变换、取字体）、输入接口四个、元数据五个、平台工具四五个、根工具七八个、以及 Screen 工厂一个。
+必须实现的成员分布大致是：渲染接口十余个（缩放、四个图元重载、原版风格的按钮/槽位/容器/提示底纹/物品/默认背景、裁剪、变换、取字体）、输入接口四个、元数据五个、平台工具四五个、根工具七八个、以及 Screen 工厂一个。
 
 最低限度可以这样：
 
 1. 选一个渲染参数类型 `RP` 与 screen 类型 `SC`（测试后端两者都是 `Unit`）；
-2. 实现 `renderQuad` 一个方法，三种矩形方法就都能用了，界面即可画出来；
+2. 实现四个图元重载；只画矩形时可以先在四边形里判断无纹理与四角同色，再补纹理和三角形；
 3. 字体需要实现行高、字形度量、字形绘制；字形需要提供字宽、粗体偏移、阴影偏移；
 4. `create()` 返回一个 holder，`show()` 里交给平台打开界面；
 5. 帧循环里按上面的三件事驱动根节点。
