@@ -77,9 +77,11 @@ fun renderTriangles(vertices: MeasureArray, colors: ColorArray)
 fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHolder)
 ```
 
-四个角依次是左上、右上、左下、右下，画成 `(lt, rt, lb)` 与 `(rt, rb, lb)` 两个三角形。四边形要么完全无纹理，要么同时给出非空 `image` 与 `uv`；`ImageHolder.empty` 是合法的“没有图像”输入，不会变成无纹理。`uv` 给出图像像素空间里的源矩形，九宫格与平铺靠越界 UV 加环绕模式表达，后端不得钳制。
+四个角依次是左上、右上、左下、右下，几何上可以分成 `(lt, rt, lb)` 与 `(rt, rb, lb)` 两个三角形；颜色却由四角在未变换矩形上定义的同一个双线性场决定，三角分片不能带出独立的颜色模型。四边形要么完全无纹理，要么同时给出非空 `image` 与 `uv`；`ImageHolder.empty` 是合法的“没有图像”输入，不会变成无纹理。`uv` 给出图像像素空间里的源矩形，九宫格与平铺靠越界 UV 加环绕模式表达，后端不得钳制。
 
 三角形使用 `MeasureArray`（底层 `DoubleArray`）与 `ColorArray`（底层 `IntArray`），没有逐顶点对象。设 `N = colors.size`：无纹理每顶点 `x, y`，要求 `vertices.size == 2N`；带纹理每顶点 `x, y, u, v`，要求 `vertices.size == 4N`；两者都要求 `N % 3 == 0`，两数组为空是合法空绘制。结构不匹配在查资源、写命令前抛 `IllegalArgumentException`，即使图片为空也一样。详见[图元输入设计](render-primitive-input)。
+
+像素语义见[渐变与合成](render-gradient)：四边形四角在未变换矩形的局部坐标里定义一个编码 sRGB、预乘浮点的双线性场；三角形按重心权重插值；采样 texel 乘到预乘渐变上；每笔绘制最终对已有目标做一次 source-over，颜色与目标 alpha 都要正确。渐变域与 UV 无关，裁剪只限制覆盖、不重启渐变，正 `w` 透视保持源局部场。
 
 **四边形重载必须保持零分配，这是设计约束而不是巧合。** 参数全是 value class 或已有引用，所以框架侧的矩形与贴图方法自身不产生垃圾。四边形最初用“顶点列表 `List<Pair<Position, Color>>`”：`Position` 是普通类、`Color` 与 `Measure` 是 value class，装进泛型集合就会逐个装箱，实测每次纯色矩形分配 **648 B**、每次贴图矩形 **1056 B**（约 25 个对象）。九宫格一次绘制要发 9 个贴图矩形、可编辑文本的选区是**每个选中字符一个矩形**，这些调用点会把单次成本成倍放大。因此不要再引入用集合表达顶点的图元。
 

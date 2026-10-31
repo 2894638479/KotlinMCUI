@@ -62,6 +62,42 @@ import io.github.u2894638479.kotlinmcui.text.DslFont
  * clamped; wrapping, cropping and sampling are backend texture semantics. An unmeasured [Measure]
  * (`NaN` sentinel) is invalid input, not zero.
  *
+ * #### Colour interpolation and composition
+ *
+ * Colours are straight `RGBA8888`. Divide each encoded sRGB channel and the alpha by 255; do not
+ * convert to linear light or another colour space. At every corner or vertex, premultiply the RGB
+ * components by that colour's alpha, then interpolate premultiplied RGB and alpha in floating point
+ * without quantising intermediate results to 8 bits.
+ *
+ * For a quad, [lt], [rt], [lb] and [rb] define one bilinear field over the **untransformed** `rect`:
+ * with `u = (x - left) / width` and `v = (y - top) / height`, the weights are `(1-u)(1-v)`,
+ * `u(1-v)`, `(1-u)v` and `uv`. Splitting the rectangle into two triangles is only a tessellation
+ * detail: both triangles must evaluate that same field and cover each sample exactly once, with no
+ * diagonal crack, crease, doubled coverage or alpha step. A triangle list instead uses barycentric
+ * weights per triangle under the same premultiplied, encoded-space rule.
+ *
+ * The source is premultiplied RGB plus alpha. Untextured, it is the interpolated gradient colour.
+ * Textured, `sourceP = gradientP * sampleRGB * sampleAlpha` and
+ * `sourceA = gradientA * sampleAlpha`; equivalently, multiply the premultiplied texture texel by the
+ * premultiplied gradient colour. Each alpha factor is applied once. The gradient domain is the
+ * local `rect` and is independent of the UV rectangle and the image's nominal size: wrapping or
+ * cropping the texture must neither repeat nor restart the gradient. A zero texture alpha or a zero
+ * gradient alpha leaves the destination unchanged.
+ *
+ * Every draw ends in one source-over composition against the existing destination:
+ * `outP = sourceP + destP * (1 - sourceA)` and `outA = sourceA + destA * (1 - sourceA)`. Both the
+ * colour and the destination alpha must be correct, including on transparent targets; an opaque
+ * destination stays opaque. Intermediate passes are allowed only when isolated before that single
+ * composition; a backend must not apply multiply or destination-in to the existing UI destination.
+ * Draw order still determines the result.
+ *
+ * The field follows affine and valid positive-`w` projective transforms. Recover the original local
+ * coordinates through the inverse homography or perspective-correct attributes; do not average the
+ * four colours, map them onto the projected bounding box, or replace a valid projective quad with
+ * two affine colour triangles. Clipping limits coverage only and never rescales or restarts the
+ * gradient. Degenerate or eye-plane-crossing transforms remain outside this contract, but a backend
+ * must still avoid partial output for them.
+ *
  * #### Resources
  *
  * For a textured overload, a holder whose [ImageHolder.source] is `null`, including one whose pixels
@@ -81,10 +117,12 @@ interface DslRootRenderer<RP> {
     /**
      * Draw one colour-only quad.
      *
-     * The four corners of [rect] are shaded individually — [lt], [rt], [lb], [rb] are left-top,
-     * right-top, left-bottom and right-bottom — and drawn as the two triangles `(lt, rt, lb)` and
-     * `(rt, rb, lb)`. See the interface contract for input validation and borrowing. This overload
-     * allocates nothing on the framework side.
+     * [lt], [rt], [lb] and [rb] are the left-top, right-top, left-bottom and right-bottom corners of
+     * [rect] and define one bilinear colour field over the **untransformed** rectangle. A backend
+     * may tessellate it as `(lt, rt, lb)` and `(rt, rb, lb)`; that split is only geometry, and both
+     * triangles must evaluate the same field. See the interface contract for the interpolation,
+     * alpha, composition and validation rules. This overload allocates nothing on the framework
+     * side.
      */
     context(renderParam: RP)
     fun renderQuad(rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color)
@@ -92,10 +130,13 @@ interface DslRootRenderer<RP> {
     /**
      * Draw one textured quad, tinted by four corner colours.
      *
-     * The geometry and corner order are the same as [renderQuad] without an image. [image] and [uv]
-     * are required: [uv] is the source rectangle in image pixel space (top-left origin) and may be
-     * negative or out of bounds. An empty or pending [image] draws nothing; a confirmed resource
-     * failure uses the backend's missing texture with this same geometry, UV and tint.
+     * The geometry, corner order and bilinear tint are the same as [renderQuad] without an image.
+     * The sampled texel multiplies the premultiplied gradient as described by the interface
+     * contract, so the tint alpha and texture alpha each apply once and the gradient stays tied to
+     * [rect], not to [uv]. [image] and [uv] are required: [uv] is the source rectangle in image
+     * pixel space (top-left origin) and may be negative or out of bounds. An empty or pending
+     * [image] draws nothing; a confirmed resource failure uses the backend's missing texture with
+     * this same geometry, UV and tint.
      */
     context(renderParam: RP)
     fun renderQuad(
@@ -111,10 +152,12 @@ interface DslRootRenderer<RP> {
     /**
      * Submit an untextured triangle list; every three vertices form one triangle.
      *
-     * [vertices] holds `x, y` for each vertex in the same order as [colors]. See the interface
-     * contract for the exact length, validation and borrowing rules. [renderQuad] cannot express an
-     * arbitrary triangle because an affine image of a rectangle is always a parallelogram; fans,
-     * slanted shapes and charts come through here.
+     * [vertices] holds `x, y` for each vertex in the same order as [colors]. Each triangle
+     * interpolates its three premultiplied colours with barycentric weights under the same
+     * encoded-space rule as the quad overloads. See the interface contract for the exact length,
+     * validation and borrowing rules. [renderQuad] cannot express an arbitrary triangle because an
+     * affine image of a rectangle is always a parallelogram; fans, slanted shapes and charts come
+     * through here.
      */
     context(renderParam: RP)
     fun renderTriangles(vertices: MeasureArray, colors: ColorArray)
@@ -122,10 +165,12 @@ interface DslRootRenderer<RP> {
     /**
      * Submit a textured triangle list; every three vertices form one triangle.
      *
-     * [vertices] holds `x, y, u, v` for each vertex in the same order as [colors]. [image] is
-     * required. A malformed list is reported before the image is examined; an empty or pending image
-     * draws nothing, and a confirmed resource failure uses the missing texture through the same
-     * geometry, UV and colour data.
+     * [vertices] holds `x, y, u, v` for each vertex in the same order as [colors]. Each triangle
+     * uses the same barycentric premultiplied interpolation as the untextured overload, and each
+     * sampled texel multiplies that gradient colour. [image] is required. A malformed list is
+     * reported before the image is examined; an empty or pending image draws nothing, and a
+     * confirmed resource failure uses the missing texture through the same geometry, UV and colour
+     * data.
      */
     context(renderParam: RP)
     fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHolder)
