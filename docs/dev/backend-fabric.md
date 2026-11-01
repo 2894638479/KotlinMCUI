@@ -23,7 +23,7 @@ parent: Dev
 
 **注册输入回调**：GLFW 的回调必须在窗口存在之后安装，而窗口是在游戏主类构造时创建的。因此在主类构造器返回处注入一次，立刻安装全部回调。回调里统一遵守一条规则——**先给框架，框架没消费才调用被替换掉的上一版回调**，这样原版界面（例如原版文本框、聊天栏）仍然可用。
 
-**把界面插进 GUI**：从 26.x 起，GUI 渲染分成"提取渲染状态"和"统一绘制"两步。后端在 HUD 的提取阶段插入，把 DSL 界面作为新的绘制层追加进去，并在调用前把位姿缩放 `1/guiScale`——核心的坐标空间是**物理像素**，而 GUI 位姿空间是逻辑像素。
+**把界面插进 GUI**：从 26.x 起，GUI 渲染分成"提取渲染状态"和"统一绘制"两步。后端在 HUD 的提取阶段插入，把 DSL 界面作为新的绘制层追加进去，并在调用前把位姿缩放 `1/guiScale`。这里的 `guiScale` 是游戏原版的 GUI 倍率，用于把 GUI 位姿空间换回输出目标像素；它不再是核心 renderer 的成员。后端另外在构建前显式设置 `root.scale`，完整契约见[输出坐标与尺度](render-scale)。
 
 选择 HUD 阶段而不是某个 Screen，是因为核心只有一个进程级根节点，Screen 与 Overlay 全挂在它下面；HUD 每帧都会跑，天然覆盖两种界面。
 
@@ -89,7 +89,7 @@ HUD 从第一帧就画（加载界面上也会画覆盖层），所以它正是�
 - **绘制原语**：1.20.1 的 `RenderType` 既没有三角形类型、`create` 也不公开（`NO_CULL`/`NO_DEPTH_TEST` 等还是 protected），所以热路径用原版批处理——未贴图走 `RenderType.gui()` 的一个四边形，贴图且四角同色走 `innerBlit`；只有"贴图 + 逐顶点颜色"和三角形列表 `renderTriangles` 走公开的 `Tesselator` + `BufferBuilder` 立即模式。**立即模式不是 `RenderType`，必须自己 `disableCull()` / `disableDepthTest()`**，否则一个图形都画不出来（多边形自检页曾经只剩文字，就是这个原因）。
 - **四边形的对角线**：`RenderType.gui()` 是 QUADS，用哪条对角线切开由平台决定；框架产生的四角颜色都是轴仿射的（滑块轨道的 `(c0,c1,c0,c1)`、装饰器的单色），所以看不出来，但四角颜色完全任意的调用会看到差异。
 - **透视**：1.20.1 的位姿矩阵是 `Matrix4f`，后端直接用九参构造把 `m20/m21/m22` 带进去，不需要 26.2 那种给 JOML 二维矩阵补第三行的 mixin。
-- **HUD 注入点**：`GameRendererMixin` 重定向 `GuiGraphics.flush()`（26.2 是在 `Gui.extractRenderState` 里重定向 `applyCursor`）；注入时把位姿按 `1/guiScale` 缩放，框架的坐标因此仍是物理像素。
+- **HUD 注入点**：`GameRendererMixin` 重定向 `GuiGraphics.flush()`（26.2 是在 `Gui.extractRenderState` 里重定向 `applyCursor`）；注入时把位姿按原版 GUI 倍率的倒数缩放，框架的坐标因此仍是输出目标像素。root 的范围与指针也须按实际 framebuffer 与窗口尺寸对齐。
 - **截图**：`Screenshot.grab(gameDirectory, name, target, consumer)` 的第一个参数是**游戏目录**，平台自己会拼 `screenshots/` 并创建它。
 - **输入法**：GLFW 3.3（1.20.1）没有预编辑光标 API，`setPreeditArea` 是空实现（26.2 会调 `glfwSetPreeditCursorRectangle`）；键盘事件、字符输入与文件拖放的行为一致。
 - **未知键码**：GLFW 键码到框架 `Key` 的映射是一张"码 → 码"的表，未列出的码原样透传，再用 `Key(code)` 构造——`Key(code)` 不校验，而 `Key.custom(code)` 只接受框架自己的 custom 区间（`CUSTOM_RANGE_START` 起）。**不要用 `Key.custom(Key.A.code + i)` 这类写法**：它的参数应是平台码，传框架自己的键码既错又会抛。另外别把这张表的构造放进会被输入回调触发的顶层初始化器里：一旦它抛异常，`InputKt.<clinit>` 失败，**任何一次输入都会崩**（表现为 `ExceptionInInitializerError` + `custom key codes must be in the extension range`）。1.20.1 后端在 `register` 里主动构造并记录映射条数，正是为了让这种表在启动时就暴露问题。

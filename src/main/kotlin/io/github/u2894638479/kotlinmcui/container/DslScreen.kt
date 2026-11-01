@@ -31,11 +31,8 @@ class DslScreen private constructor(
 ) : DslScope by delegate {
     internal constructor(dataStore: DslDataStore, dslFunction: DslFunction) : this(
         dataStore, dslFunction,
-        with(DslContext(dataStore)) {
-            withScale(0.0) {
-                DslScopeImpl(DslId(dataStore), Modifier, this, {})
-            }
-        },
+        // Screens may be mounted before the output exists; read the root scale when used.
+        DslScopeImpl(DslId(dataStore), Modifier, DslContext(dataStore), {}, scaleContext = dataStore),
     )
 
     /** Release this screen's properties and hand control back to the backend. */

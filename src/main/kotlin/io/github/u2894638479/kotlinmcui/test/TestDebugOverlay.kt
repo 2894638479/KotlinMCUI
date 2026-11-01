@@ -19,7 +19,7 @@ fun DebugMetrics.content() = ScrollableColumn {
     }.background(Color(128,128,128,128))
     infix fun String.display2f(value: Double) = display(String.format("%.2f",value))
     "screen name" display screenTitle
-    "gui scale" display guiScale
+    "root scale" display rootScale
     "local props" display localProps
     "stable props" display stableProps
     "static props" display staticProps

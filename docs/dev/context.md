@@ -55,7 +55,7 @@ parent: Dev
 ## 线程约束
 UI 构建状态只在创建它的那个线程上有效。`DslContext` 在构造时记录 `Thread.currentThread()`，所有槽位的读写都先经过 `checkThread()`，不匹配时报出当前线程与期望线程。
 
-这不是可选优化，而是设计前提：上下文对象是共享可变的，一旦多个线程同时构建 UI，保存/恢复对会互相踩踏。跨线程的数据准备必须先在后台线程算好，再回到主线程渲染——见 [协程](coroutine)。
+这不是可选优化，而是设计前提：上下文对象是共享可变的，一旦多个线程同时构建 UI，保存/恢复对会互相踩踏。跨线程的数据准备必须先在后台线程算好，再回到主线程渲染——见 [协程](../basic/coroutines)。
 
 ## 单位
 `scale` 是"用户界面缩放"，与 Minecraft 的 GUI Scale 同源。DSL 里的尺寸有两种写法：
@@ -79,7 +79,7 @@ typealias DslFunction = context(DslContext) () -> Unit
 | --- | --- |
 | `newChildId(id)` | 以当前身份为前缀派生一个子身份 |
 | `withId(obj) { }` | 在当前身份下追加一段并执行 |
-| `withScale(scale) { }` | 局部改变缩放 |
+| `withScale(scale) { }` | 以有限正数替换局部 DSL 尺度；退出时恢复，不自动乘父尺度，也不变换已有坐标 |
 | `withColor(color) { }` | 局部改变主题色 |
 | `Iterable.forEachWithId { }` | 遍历并给每个元素一个基于元素本身的身份 |
 | `collect(component)` / `remove(child)` | 手动增删子节点 |

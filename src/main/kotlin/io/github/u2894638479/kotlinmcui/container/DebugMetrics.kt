@@ -11,7 +11,8 @@ import io.github.u2894638479.kotlinmcui.math.Position
  */
 interface DebugMetrics {
     val screenTitle: String
-    val guiScale: Double
+    /** The owning root's output scale, before local DSL overrides. */
+    val rootScale: Double
     val localProps: Int
     val stableProps: Int
     val staticProps: Int

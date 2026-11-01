@@ -51,7 +51,7 @@ class DslDataStore(
     fun requireRenderer(): DslRootRenderer<*> =
         root.renderer ?: error("this screen's root has no renderer: text and images cannot be drawn on it")
 
-    override val scale get() = root.renderer?.guiScale ?: 1.0
+    override val scale get() = root.scale
 
     var frameBeginNano = 0L
         private set
@@ -150,7 +150,7 @@ class DslDataStore(
 
     val debugOverlay: DebugMetrics field = object: DebugMetrics {
         override val screenTitle get() = title
-        override val guiScale get() = root.renderer?.guiScale ?: 1.0
+        override val rootScale get() = root.scale
         override val localProps get() = localLifeScope.size
         override val stableProps get() = stableLifeScope.size
         override val staticProps get() = staticLifeScope.size

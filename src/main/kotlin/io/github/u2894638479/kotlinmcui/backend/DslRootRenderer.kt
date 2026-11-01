@@ -111,9 +111,6 @@ import io.github.u2894638479.kotlinmcui.text.DslFont
  * @param RP The platform-specific render parameter type.
  */
 interface DslRootRenderer<RP> {
-    /** The current GUI scale factor (e.g. 2.0 for doubled resolution). */
-    val guiScale: Double
-
     /**
      * Draw one colour-only quad.
      *

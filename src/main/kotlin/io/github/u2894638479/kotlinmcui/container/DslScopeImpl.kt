@@ -3,6 +3,7 @@ package io.github.u2894638479.kotlinmcui.container
 import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.component.attachInstance
 import io.github.u2894638479.kotlinmcui.context.DslContext
+import io.github.u2894638479.kotlinmcui.context.DslScaleContext
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.math.Axis
@@ -20,8 +21,10 @@ internal class DslScopeImpl(
     val dslFunction: DslFunction,
     val alignerHorizontal: Aligner = Aligner.simplePlace,
     val alignerVertical: Aligner = Aligner.simplePlace,
+    private val scaleContext: DslScaleContext? = null,
 ) : DslScope {
-    override val scale = ctx.scale
+    private val declaredScale = if(scaleContext == null) ctx.scale else Double.NaN
+    override val scale get() = scaleContext?.scale ?: declaredScale
     override val dataStore get() = ctx.dataStore
 
     /**

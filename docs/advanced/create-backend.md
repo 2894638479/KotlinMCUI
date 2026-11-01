@@ -25,7 +25,7 @@ parent: Advanced
   - `DslRootUtils`：剪贴板、旁白、音效、跳转链接、截图、会话调度
   - `DslRootRenderer`、`DslRootInput`、`DslRootScreenFactory`
   - 一个对象可以同时实现多个（例如 `DslPlatformUtils` 与 `DslRootUtils` 用同一个实现）
-- **根由后端自己建**：`DslRoot(input, renderer, screenFactory, rootUtils)`。框架不发根、也不替你持有根
+- **根由后端自己建**：`DslRoot(input, renderer, screenFactory, rootUtils)`。框架不发根、也不替你持有根。首次构建前必须显式设置有限且大于零的 `root.scale`，没有默认的 `1.0`；每帧先更新输出像素范围 `root.rect` 和尺度，再驱动渲染。窗口与系统坐标到输出像素的换算由后端完成，规则见[输出坐标与尺度](../dev/render-scale)。
 - **根不负责渲染**：每帧写`root.rect`，然后在`context(renderer, 参数, root.input.mouse)`里调用`root.component.render()`
 - **预览要显式起**：`DslPreview.start(root)`。平台发布不会再顺带触发它——预览画进哪个根，就由谁带着自己的根调用
 - **根的公开入口只有两个**：`root.setFocus(id)`（由代码设焦点，`null` 清除）与 `root.close()`（幂等；之后挂载、渲染、设焦点全部响亮失败）。拆除顺序是**先 `close()`，再停你自己的帧循环与执行器**

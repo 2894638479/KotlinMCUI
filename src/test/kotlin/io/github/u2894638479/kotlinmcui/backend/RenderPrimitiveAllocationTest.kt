@@ -38,7 +38,6 @@ class RenderPrimitiveAllocationTest {
         var triangles = 0
         var lastVertices: DoubleArray? = null
         var lastColors: IntArray? = null
-        override val guiScale = 1.0
         context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray) {
             lastVertices = vertices.raw
             lastColors = colors.raw

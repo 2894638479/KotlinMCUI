@@ -31,7 +31,7 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
     override var instance: DslComponent get() = this
         set(value) {}
     override val identity get() = error("identity is not available on a root component")
-    override val scale get() = error("scale is not available on a root component")
+    override val scale get() = root.scale
     override val children get() = root.children
 
     override fun globalFocusChanged(newFocus: DslId?, source: FocusSource) {
@@ -90,8 +90,7 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
     }
 
     context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
-    override fun <RP> render() {
-        root.checkOpen("rendering a frame")
+    override fun <RP> render() = root.renderFrame {
         state.advanceFrame()
         children.forEach { it.rect copyFrom rect }
         children.asReversed().forEach { child ->

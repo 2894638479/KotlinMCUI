@@ -21,7 +21,7 @@ import io.github.u2894638479.kotlinmcui.math.rect.MutRect
  * Nothing in `main` refers to this object.
  */
 internal object TestRoot {
-    internal val root: DslRoot by lazy { DslRoot(TestInput, TestRenderer, TestScreenFactory, TestUtils) }
+    internal val root: DslRoot by lazy { DslRoot(TestInput, TestRenderer, TestScreenFactory, TestUtils).apply { scale = 1.0 } }
     private val state get() = root.state
 
     /**
@@ -35,7 +35,7 @@ internal object TestRoot {
         renderer = TestRenderer,
         screenFactory = TestScreenFactory,
         rootUtils = TestUtils,
-    )
+    ).apply { scale = 1.0 }
 
     val rect: MutRect get() = root.rect
     val children: DslChild.Group get() = root.children

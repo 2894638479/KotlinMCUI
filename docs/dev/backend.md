@@ -19,7 +19,7 @@ parent: Dev
 | `DslPlatformMetadata` | 目录、游戏版本、加载器、运行环境 | 进程级 |
 | `DslPlatformUtils` | 本地化、退出、本地图像加载与强制重载、世界判定 | 进程级 |
 | `DslRootUtils` | 剪贴板、朗读、按钮音效、打开链接、截图、会话调度器 | 每个根 |
-| `DslRootRenderer<RP>` | 缩放、提交、绘制原语、裁剪、变换、取字体 | 每个根 |
+| `DslRootRenderer<RP>` | 绘制原语、裁剪、变换、取字体 | 每个根 |
 | `DslRootInput` | 按键/鼠标状态查询、鼠标位置、IME 候选区 | 每个根 |
 | `DslRootScreenFactory<SC>` | 创建 Screen | 每个根 |
 
@@ -58,8 +58,8 @@ DslRuntime.start { DefaultUtils }          // 先到先得，返回 false 表示
 val root = DslRoot(input, renderer, screenFactory, rootUtils)
 ```
 
-- `renderer` 可空：为空表示这个根不绘制（连字体也没有）。需要绘制的组件会在使用处响亮失败，`scale` 退回 `1.0` 只影响布局近似。
-- **根不负责渲染**。每帧后端写 `root.rect`，然后在 `context(renderer, 参数, root.input.mouse)` 里调用 `root.component.render()`。顺序是契约：渲染期会把 `rect` 复制到每个已挂载的屏。
+- `renderer` 可空：为空表示这个根不绘制（连字体也没有）。需要绘制的组件会在使用处响亮失败。无 renderer 的 root 仍须显式设置 `root.scale`，没有单位尺度回退。
+- **根不负责渲染**。每帧后端先写 `root.rect` 和 `root.scale`，然后在 `context(renderer, 参数, root.input.mouse)` 里调用 `root.component.render()`。首次构建前必须初始化尺度；顺序是契约，渲染期会把 `rect` 复制到每个已挂载的屏。完整规则见[输出坐标与尺度](render-scale)。
 - 挂载由 `root.children.collect(screen)` 完成，并且**每次 collect 都会把 `root.state` 盖到该屏的 store 上**；`remove` 不清章（隐藏不是销毁）。
 - 同一进程里有多个后端时，各建各的根，互不可见——框架里没有"进程根"这个概念。
 - **拆除门**：`root.close()`（幂等）让"继续用这个根"变成响亮失败——挂载、卸载、`component.render()`、`setFocus` 都会抛，晚到的一帧因此不会画进一个没人看的根。它**不**负责停你的定时器/执行器/录制器：顺序是**先 `close()`，再停你自己的驱动**。`root.isClosed` 报告状态。
@@ -89,9 +89,9 @@ fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHold
 
 由此带来几条必须遵守的契约：
 
-- **坐标空间统一**：`Measure`、`Position`、`Rect`、`DslRootInput.mouse`、根节点的 `rect` 处于同一空间，原点左上、Y 轴向下。`guiScale` 只用于 `.scaled` / `.unscaled` 的换算，不是绘制坐标的一部分。
+- **坐标空间统一**：无额外几何变换时，`Measure`、`Position`、`Rect`、`DslRootInput.mouse`、根节点的 `rect` 处于同一输出像素空间，原点左上、Y 轴向下。`root.scale` 提供默认 `.scaled` / `.unscaled` 换算尺度，不再由 renderer 提供，也不能被重复乘到已计算的绘制坐标上。
 - **UV 处于图像像素空间，且允许越界**。平铺（repeat）与九宫格策略依赖越界 UV 加纹理环绕模式，后端**不得**在这里做钳制。
-- **`guiScale` 必须在运行期保持稳定**。组件持有的 `scale` 是建树那一刻的快照，若中途改变缩放，已建好的组件仍会按旧值计算。
+- **`root.scale` 在同一渲染帧内保持稳定**，后端可在下一帧前更新。组件持有的局部 `scale` 是声明时的快照；`withScale` 替换它并在退出时恢复，不是几何变换。所有尺度必须有限且大于零。
 - **`withScissor` 按进入时的局部矩形精确求交，`withTransform` 嵌套复合**。矩形按当前局部坐标解释；进入时快照四边与完整局部到输出变换，映射四个角后与已有输出裁剪求精确交集，包围盒只可用于轴对齐加速。空/无效矩形、奇异变换与跨视平面失败关闭，且 `block` 仍执行一次；两个作用域都在 `finally` 恢复并原样传播异常，录制型后端即使 `block` 抛出也必须保持配对的 push/pop 与绘制时状态。完整契约见[裁剪与变换作用域](render-clip)。裁剪是**提交期**的栅格状态：后端进入/退出裁剪作用域前必须把自己排队的顶点先交出去，否则那些顶点会被错误的区域裁掉。变换不是提交期状态——顶点在绘制时就已经烤进了矩阵。
 - **HUD 与覆盖层必须等平台就绪后再画**。平台在首次加载完成前，它自己的管线/shader 缓存可能还没建好；这时提交一次绘制会让平台编出一个无效管线并缓存整个进程——OpenGL 常常宽容，Vulkan 会直接崩。判断"就绪"是平台知识（Fabric 上是 `Minecraft.isGameLoadFinished()`），所以这一条由后端在自己的每帧入口把关。
 - **`getFont(name)` 必须对同一名称返回同一实例**。文本行在布局期与渲染期分别取字体，并用引用比较判断"字体是否被换掉了"。

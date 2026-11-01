@@ -6,6 +6,7 @@ import io.github.u2894638479.kotlinmcui.backend.DslRootScreenFactory
 import io.github.u2894638479.kotlinmcui.backend.DslRootUtils
 import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.component.FocusSource
+import io.github.u2894638479.kotlinmcui.context.checkedScale
 import io.github.u2894638479.kotlinmcui.entry.DslEntryLoader
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.math.ColorArray
@@ -24,7 +25,7 @@ import kotlinx.coroutines.launch
  * it takes the four platform pieces it draws with, owns its own state and its viewport, and never looks
  * anything up globally.
  *
- * It does not render itself. Each frame the owner writes [rect] and then, inside the render context its
+ * It does not render itself. Each frame the owner writes [rect] and [scale] and then, inside the render context its
  * platform gives it, calls `component.render()` - those two calls together are "one frame of this
  * root", and the order between them is the contract because the render pass copies [rect] onto every
  * mounted screen.
@@ -99,6 +100,39 @@ class DslRoot(
      * [component]. The render pass copies this rect onto every mounted screen.
      */
     val rect: MutRect = MutRect()
+
+    private var outputScale = Double.NaN
+    private var rendering = false
+
+    /**
+     * The root's DSL size scale, inherited by screens until a local `withScale` replaces it.
+     *
+     * The owner must set a finite positive value on the root's thread before the first build or frame.
+     * There is no implicit unit scale. Update it with [rect] before rendering, never during a frame;
+     * changing it does not transform coordinates that have already been calculated.
+     */
+    var scale: Double
+        get() {
+            check(!outputScale.isNaN()) { "root scale is not initialized: set DslRoot.scale before building or rendering" }
+            return outputScale
+        }
+        set(value) {
+            val checked = checkedScale(value)
+            check(!rendering) { "root scale cannot change during a frame" }
+            outputScale = checked
+        }
+
+    internal fun renderFrame(block: () -> Unit) {
+        checkOpen("rendering a frame")
+        check(!rendering) { "this root is already rendering a frame" }
+        scale
+        rendering = true
+        try {
+            block()
+        } finally {
+            rendering = false
+        }
+    }
     /**
      * Scratch buffers for the triangle swatches of this root's colour pickers.
      *

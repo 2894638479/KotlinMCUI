@@ -92,7 +92,6 @@ internal class Triangles(val vertices: DoubleArray, val colors: IntArray, val im
 internal val recordedTriangles = mutableListOf<Triangles>()
 
 internal object TestRenderer : DslRootRenderer<Unit> {
-    override val guiScale = 1.0
     context(renderParam: Unit) override fun renderQuad(
         rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color
     ) {}

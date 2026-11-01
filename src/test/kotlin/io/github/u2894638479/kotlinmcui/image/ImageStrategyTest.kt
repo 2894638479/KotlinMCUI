@@ -32,7 +32,6 @@ class ImageStrategyTest {
 
     private object Recording : DslRootRenderer<Unit> {
         val quads = mutableListOf<Quad>()
-        override val guiScale = 1.0
         context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray) {}
         context(renderParam: Unit) override fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHolder) {}
         context(renderParam: Unit) override fun renderQuad(
