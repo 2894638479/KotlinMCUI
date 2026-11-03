@@ -62,7 +62,7 @@ val root = DslRoot(input, renderer, screenFactory, rootUtils)
 - **根不负责渲染**。每帧后端先写 `root.rect` 和 `root.scale`，然后在 `context(renderer, 参数, root.input.mouse)` 里调用 `root.component.render()`。首次构建前必须初始化尺度；顺序是契约，渲染期会把 `rect` 复制到每个已挂载的屏。完整规则见[输出坐标与尺度](render-scale)。
 - **屏的一生只属于创建它的那个根**。`root.children.collect(screen)` 只接受该根工厂创建、且尚未关闭的 `DslScreen`；跨根挂载、同一屏同时挂载两次、挂载已关闭的屏都会在改动子列表之前失败。框架 Overlay 走同一条挂载路径。`remove` 只是隐藏，不释放屏，也不改变归属；同一个根可以在屏仍打开时再次挂载它。根的子节点句柄不能 `change` 成别的组件，挂载检查没有旁路。
 - 同一进程里有多个后端时，各建各的根，互不可见——框架里没有"进程根"这个概念。焦点、悬停、IME 与 session 也都是每根一份。
-- **拆除门**：`root.close()`（幂等）让"继续用这个根"变成响亮失败——访问/挂载/卸载子节点、`component.render()`、`setFocus`、创建新屏都会抛，晚到的一帧因此不会画进一个没人看的根。它关闭该根创建过的所有屏，包括当前隐藏的屏，释放它们的 `stable`/`local` 状态并取消根 session；**批量关根不调用每屏的 `onClose`**，关闭后也不再补发导航。它**不**负责停你的定时器/执行器/录制器：顺序是**先 `close()`，再停你自己的驱动**。`root.isClosed` 报告状态。
+- **拆除门**：`root.close()`（幂等）让"继续用这个根"变成响亮失败——访问/挂载/卸载子节点、`component.render()`、`setFocus`、创建新屏、处理键盘与指针按下、派发 IME 都会抛，晚到的一帧或输入因此不会改到一个没人看的根。它关闭该根仍拥有的所有屏，包括当前隐藏的屏，释放它们的 `stable`/`local` 状态并取消根 session；**批量关根不调用每屏的 `onClose`**，关闭后也不再补发导航。已经自行关闭的屏在终止释放完成时就从归属表移除，根不会再次关闭它。它**不**负责停你的定时器/执行器/录制器：顺序是**先 `close()`，再停你自己的驱动**。`root.isClosed` 报告状态。
 - `post` 在根关闭后两条分支都不执行：同线程分支先检查状态，异线程分支在 `sessionScope` 中被取消，且执行前再检查一次。
 
 ## 预览
@@ -123,9 +123,9 @@ root.screenFactory.create(title) { /* DSL */ }.show()
 
 根节点的 `mouseDown` 会先根据命中结果转移焦点，然后**仍然**把事件向下传递——点击既是焦点操作也是普通事件。
 
-屏的终止路径是 `dslScreen.close()`，DSL 的 `closeScreen()` 走同一个入口。它先清空 `stable`/`local` 的每个条目并取消各自的作用域，再调用 `dataStore.onClose()`；即使某个清理回调抛错，剩余清理和 `onClose` 仍会执行，首个异常原样抛出、后续异常作为 suppressed 附上。关闭是幂等的：`onClose` 最多一次，在清理中重入关闭也不会重复通知。关闭后 `build()`/`render()` 失败，之后不会再创建属性。
+屏的终止路径是 `dslScreen.close()`，DSL 的 `closeScreen()` 走同一个入口。它先清空 `stable`/`local` 的每个条目并取消各自的作用域，再调用 `dataStore.onClose()`；即使某个清理回调抛错，剩余清理和 `onClose` 仍会执行，首个异常原样抛出、后续异常作为 suppressed 附上。关闭是终态的：`isClosed` 在清理开始后即为真，重入关闭不会重复通知，清理或导航回调抛错也不会留下归属；终止释放完成时屏从根的归属表移除。仍打开但隐藏的屏继续归创建它的根所有，直到 `root.close()`。关闭后 `build()`/`render()` 失败，之后不会再创建属性。
 
-`root.close()` 批量释放它创建过的所有屏时使用“只清状态、不导航”的内部关闭：不会调用任何屏的 `onClose`。如果屏对应的界面确实要关闭，由后端自己的界面生命周期调用 `dslScreen.close()`；根已经关闭后再调用它不会补发导航。
+`root.close()` 批量释放它仍拥有的屏时使用“只清状态、不导航”的内部关闭：不会调用任何屏的 `onClose`。如果屏对应的界面确实要关闭，由后端自己的界面生命周期调用 `dslScreen.close()`；根已经关闭后再调用它不会补发导航。已经显式关闭并从归属表移除的屏不会被根再次关闭。
 
 `dataStore.pauseGame` 默认为 `true`，是否使用由后端决定。
 

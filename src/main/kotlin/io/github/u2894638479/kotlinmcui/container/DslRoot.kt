@@ -160,13 +160,15 @@ class DslRoot(
     @Volatile private var closed = false
 
     /**
-     * Every store this root has created, mounted or not.
+     * Every store this root has created and not yet released, mounted or not.
      *
      * Hiding a screen only removes it from the tree; the root still owns its stable/local state and
-     * releases it when the root closes. Concurrent so a backend can prepare roots and screens before
-     * the render thread starts driving them.
+     * releases it when the root closes. A screen that closes itself is unregistered when its terminal
+     * release finishes, so a long-lived root does not retain every page it has ever shown. All access
+     * is under [lifecycleLock]: screens may be constructed on a backend thread and closed from the
+     * session thread or by [close].
      */
-    private val createdScreens = ConcurrentHashMap<DslDataStore, Boolean>().keySet(true)
+    private val createdScreens = mutableSetOf<DslDataStore>()
 
     /** Screens currently in [children]; used to reject a second simultaneous mount. */
     private val mountedScreens = ConcurrentHashMap<DslScreen, Boolean>().keySet(true)
@@ -182,10 +184,11 @@ class DslRoot(
      * the only one that knows what it started. What the door guarantees is that a frame arriving after
      * the close fails here, in the right place, instead of drawing into a root nobody is looking at.
      *
-     * Every screen store this root created is closed, including hidden screens; that release does not
-     * call the backend's per-screen navigation callback. The root claims the closed transition once
-     * under [lifecycleLock], but cleanup runs on the caller's thread and does not wait for a frame.
-     * Calling it twice is fine.
+     * Every screen store this root still owns is closed, including hidden screens; that release does
+     * not call the backend's per-screen navigation callback. Screens that already closed themselves
+     * left the ownership set when their release finished, so they are not closed again. The root
+     * claims the closed transition once under [lifecycleLock], but cleanup runs on the caller's thread
+     * and does not wait for a frame. Calling it twice is fine.
      */
     fun close() {
         val screens: List<DslDataStore>
@@ -215,6 +218,14 @@ class DslRoot(
             createdScreens += store
         }
     }
+
+    /** Forget a screen store whose terminal release has finished, even if that release failed. */
+    internal fun unregisterScreen(store: DslDataStore) {
+        synchronized(lifecycleLock) { createdScreens -= store }
+    }
+
+    /** How many stores this root still owns; exposed internally so lifecycle tests need no reflection. */
+    internal val ownedScreenCount: Int get() = synchronized(lifecycleLock) { createdScreens.size }
 
     private val childGroup: DslChild.Group by lazy {
         val factory = screenFactory

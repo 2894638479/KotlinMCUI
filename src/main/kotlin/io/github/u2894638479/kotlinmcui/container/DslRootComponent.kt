@@ -63,12 +63,14 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
 
     context(eventModifier: KeyModifiers, mouse: Position)
     override fun mouseDown(mouseButton: MouseButton): Boolean {
+        root.checkOpen("handling mouse input")
         takeFocusUnderPointer()
         return super.mouseDown(mouseButton)
     }
 
     context(eventModifier: KeyModifiers)
     override fun keyDown(key: Key, scanCode: Int): Boolean {
+        root.checkOpen("handling keyboard input")
         if(super.keyDown(key, scanCode)) return true
         val next = when(key) {
             Key.LEFT -> instance.nextFocusable(state.focused,true) { it.viewHorizontal }
@@ -115,6 +117,7 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
      * also notify the platform of the cursor position via [setPreeditArea].
      */
     override fun globalPreedit(info: PreeditInfo) {
+        root.checkOpen("dispatching IME preedit")
         state.setPreedit(info)
         if(info.isEmpty) testHit {
             if(it !== this) { it.globalPreedit(info) };null

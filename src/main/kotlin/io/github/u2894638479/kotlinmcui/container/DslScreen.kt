@@ -44,8 +44,13 @@ class DslScreen private constructor(
     private val closeLock = Any()
     @Volatile private var closeState = CloseState.OPEN
 
-    /** Whether this screen has finished closing. */
-    val isClosed: Boolean get() = closeState == CloseState.CLOSED
+    /**
+     * Whether this screen has left the open state.
+     *
+     * A closing screen is already terminal: it accepts no build, render, mount or event work. The enum
+     * is the only authority for the transition; there is no second flag to disagree with it.
+     */
+    val isClosed: Boolean get() = closeState != CloseState.OPEN
 
     internal fun checkOpen(what: String) {
         check(closeState == CloseState.OPEN) {
@@ -71,9 +76,15 @@ class DslScreen private constructor(
             closeState = CloseState.CLOSING
         }
         val failures = CleanupFailures()
-        failures.run { dataStore.dispose() }
-        if(notifyBackend) failures.run { dataStore.onClose() }
-        synchronized(closeLock) { closeState = CloseState.CLOSED }
+        try {
+            failures.run { dataStore.dispose() }
+            if(notifyBackend) failures.run { dataStore.onClose() }
+        } finally {
+            // Leaving the root's ownership set is part of becoming terminal, not part of success:
+            // a throwing dispose or navigation callback must not leave the store retained forever.
+            failures.run { dataStore.root.unregisterScreen(dataStore) }
+            synchronized(closeLock) { closeState = CloseState.CLOSED }
+        }
         failures.throwIfAny()
     }
 
