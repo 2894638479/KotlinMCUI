@@ -62,7 +62,8 @@ class DslScreen private constructor(
      * Release this screen's properties and hand control back to the backend exactly once.
      *
      * Cleanup runs even when one dispose callback throws; the first failure is rethrown with later ones
-     * suppressed. A close that races with [DslRoot.close] does not notify the backend twice: whichever
+     * suppressed. Captured pointer interactions this screen owns are canceled before its state is
+     * disposed. A close that races with [DslRoot.close] does not notify the backend twice: whichever
      * call claims the open state decides whether navigation is requested.
      */
     fun close() = close(notifyBackend = true)
@@ -77,6 +78,8 @@ class DslScreen private constructor(
         }
         val failures = CleanupFailures()
         try {
+            // Before dispose: a captured control still has its interaction state to clear.
+            failures.run { dataStore.root.cancelPointers(this) }
             failures.run { dataStore.dispose() }
             if(notifyBackend) failures.run { dataStore.onClose() }
         } finally {
@@ -201,6 +204,9 @@ class DslScreen private constructor(
         dataStore.frame { buildFinish ->
             build()
             buildFinish()
+            // The successful build replaced this screen's tree; end gestures whose owner is gone
+            // while the screen's properties still exist, before rendering the new tree.
+            dataStore.root.reconcilePointers(this)
             delegate.render()
         }
     }

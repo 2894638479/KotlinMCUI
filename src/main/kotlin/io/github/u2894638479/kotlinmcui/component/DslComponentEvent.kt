@@ -39,6 +39,16 @@ interface DslComponentEvent {
     context(eventModifier: KeyModifiers, mouse: Position)
     fun mouseUp(mouseButton: MouseButton) = false
 
+    /**
+     * End a captured interaction for [mouseButton] without an activation, value update or sound.
+     *
+     * Called when the root cancels a capture: the platform reported focus loss, the owning screen is
+     * closing or being unmounted, a new press of the same button replaces the old one, or the owner
+     * disappeared from the rebuilt tree. Override it to clear drag/selection state; it must be
+     * idempotent and must not assume frame-local properties still exist.
+     */
+    fun pointerCancel(mouseButton: MouseButton) {}
+
     /** The mouse moved. */
     context(mouse: Position)
     fun mouseMove() {}

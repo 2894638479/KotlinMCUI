@@ -5,7 +5,7 @@ parent: Components
 ---
 
 # 滑条
-支持`Int`、`Double`和`Float`。支持键盘操作，让焦点位于滑条上（可以点一下，也可以用方向键或Tab键选中），然后按下enter，就能通过方向键调节值。
+支持`Int`、`Double`和`Float`。支持键盘操作，让焦点位于滑条上（可以点一下，也可以用方向键或Tab键选中），然后按下enter，就能通过方向键调节值。鼠标拖拽只由左键开始和结束，其它按键不会打断进行中的左键拖拽。
 
 `Double`用`ClosedFloatingPointRange`，`Int`用`IntProgression`，两者都通过`Axis`指定方向。
 ```kotlin

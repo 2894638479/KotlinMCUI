@@ -61,17 +61,26 @@ fun ScrollBar(
             override val focusable get() = true
             context(eventModifier: KeyModifiers, mouse: Position)
             override fun mouseDown(mouseButton: MouseButton): Boolean {
+                if(mouseButton != MouseButton.LEFT) return it.mouseDown(mouseButton)
                 if(it.mouseDown(mouseButton)) return true
                 if(mouse !in instance.rect) return false
                 lastDown = mouse
+                instance.dataStore?.root?.capturePointer(MouseButton.LEFT, instance)
                 return true
             }
             override val narratable get() = true
             override val narration get() = "${it.run { narration ?: "" }} ${translate("kotlinmcui.narration.scroller")}"
             context(eventModifier: KeyModifiers, mouse: Position)
             override fun mouseUp(mouseButton: MouseButton): Boolean {
-                if(it.mouseUp(mouseButton)) return true
-                return lastDown?.let { lastDown = null } != null
+                val delegated = it.mouseUp(mouseButton)
+                if(mouseButton != MouseButton.LEFT) return delegated
+                val wasDown = lastDown != null
+                lastDown = null
+                return delegated || wasDown
+            }
+            override fun pointerCancel(mouseButton: MouseButton) {
+                it.pointerCancel(mouseButton)
+                if(mouseButton == MouseButton.LEFT) lastDown = null
             }
             context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
             override fun <RP> render() {

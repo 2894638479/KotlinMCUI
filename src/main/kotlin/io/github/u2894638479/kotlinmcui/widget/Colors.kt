@@ -238,15 +238,15 @@ private fun <RP> DslRootRenderer<RP>.paletteTriangle(
 
 /**
  * What every palette shares: a press is taken only when it lands on the shape, a drag follows the
- * pointer and is held at the shape's nearest point once it leaves, and the drag ends either on a
- * release or — because a release outside the window never arrives — when the button is no longer
- * held.
+ * pointer and is held at the shape's nearest point once it leaves, and the drag ends on a release or
+ * on an explicit root cancel. The root owns the release target, so the palette no longer polls the
+ * platform button state.
  *
  * A subclass supplies the shape: [pointAt] maps the pointer into it, [colorAt] turns a point of it
- * into a colour, and its own `render` draws it after having called [reconcileDrag].
+ * into a colour, and its own `render` draws it.
  */
 private abstract class Palette(
-    delegate: DslComponent,
+    private val delegate: DslComponent,
     private val prop: StableRW<Color>,
     private val dragging: StableRW<Boolean>,
 ) : DslComponent by delegate {
@@ -266,11 +266,6 @@ private abstract class Palette(
         return color
     }
 
-    /** End the drag when the button is no longer held; called once a frame while rendering. */
-    protected fun reconcileDrag() {
-        if(dragging.value && instance.dataStore?.root?.input?.isMouseDown(MouseButton.LEFT) != true) dragging.value = false
-    }
-
     context(eventModifier: KeyModifiers, mouse: Position)
     override fun mouseDown(mouseButton: MouseButton): Boolean {
         if(mouseButton != MouseButton.LEFT) return false
@@ -278,16 +273,13 @@ private abstract class Palette(
         // here first, and a flag armed there would make this component swallow that press's release.
         if(pick(mouse,clamp = false) == null) return false
         dragging.value = true
+        instance.dataStore?.root?.capturePointer(MouseButton.LEFT, instance)
         return true
     }
 
     context(mouse: Position)
     override fun mouseMove() {
         if(!dragging.value) return
-        if(instance.dataStore?.root?.input?.isMouseDown(MouseButton.LEFT) != true) {
-            dragging.value = false
-            return
-        }
         pick(mouse,clamp = true)
     }
 
@@ -296,6 +288,11 @@ private abstract class Palette(
         if(mouseButton != MouseButton.LEFT || !dragging.value) return false
         dragging.value = false
         return true
+    }
+
+    override fun pointerCancel(mouseButton: MouseButton) {
+        delegate.pointerCancel(mouseButton)
+        if(mouseButton == MouseButton.LEFT) dragging.value = false
     }
 }
 
@@ -332,7 +329,6 @@ object Colors {
 
             context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
             override fun <RP> render() {
-                reconcileDrag()
                 val color = prop.value
                 // The square has no hue of its own: it is the last chromatic one the colour had.
                 if(color.sDouble > 0.0) hue.value = color.hDouble
@@ -367,7 +363,6 @@ object Colors {
 
             context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
             override fun <RP> render() {
-                reconcileDrag()
                 val rect = instance.rect
                 val color = prop.value
                 if(color.sDouble > 0.0) hue.value = color.hDouble
@@ -412,7 +407,6 @@ object Colors {
 
             context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
             override fun <RP> render() {
-                reconcileDrag()
                 val rect = instance.rect
                 repeat(HUE_SECTORS) { index ->
                     val from = index.toDouble() / HUE_SECTORS
@@ -470,7 +464,6 @@ object Colors {
 
             context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
             override fun <RP> render() {
-                reconcileDrag()
                 val rect = instance.rect
                 val alpha = prop.value.aDouble
                 backend.paletteTriangle(

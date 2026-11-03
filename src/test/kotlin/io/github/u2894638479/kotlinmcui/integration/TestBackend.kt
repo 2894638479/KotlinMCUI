@@ -193,7 +193,9 @@ internal object TestUtils : DslPlatformUtils, DslRootUtils {
     override fun remoteImage(url: String) = ImageHolder.empty
     override fun reloadRemoteImage(url: String) {}
     override fun reloadLocalImage(file: File) {}
-    override fun playButtonSound() {}
+    /** Button sounds requested so far; tests assert that a cancellation is silent. */
+    var buttonSounds = 0
+    override fun playButtonSound() { buttonSounds++ }
     override fun openUri(uri: String) {}
     // UI state is confined to the thread that builds it; Unconfined keeps continuations on the caller
     // instead of handing them to a pool.

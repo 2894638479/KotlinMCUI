@@ -8,6 +8,7 @@ import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.component.FocusSource
 import io.github.u2894638479.kotlinmcui.context.checkedScale
 import io.github.u2894638479.kotlinmcui.identity.DslId
+import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.math.ColorArray
 import io.github.u2894638479.kotlinmcui.math.MeasureArray
 import io.github.u2894638479.kotlinmcui.math.rect.MutRect
@@ -17,6 +18,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
+
+/** One captured pointer interaction: the stable target, the old object used only to cancel it, and its screen. */
+internal class PointerOwner(
+    val identity: DslId,
+    val component: DslComponent,
+    val screen: DslScreen,
+    val button: MouseButton,
+)
 
 /**
  * One root: the state, the viewport and the children that belong to it.
@@ -183,22 +192,28 @@ class DslRoot(
      * the only one that knows what it started. What the door guarantees is that a frame arriving after
      * the close fails here, in the right place, instead of drawing into a root nobody is looking at.
      *
-     * Every screen store this root still owns is closed, including hidden screens; that release does
-     * not call the backend's per-screen navigation callback. Screens that already closed themselves
+     * Captured pointer interactions are canceled before any screen store is released, so their
+     * callbacks can still read the state they clear. Every screen store this root still owns is
+     * closed, including hidden screens; that release does not call the backend's per-screen
+     * navigation callback. Screens that already closed themselves
      * left the ownership set when their release finished, so they are not closed again. The root
      * claims the closed transition once under [lifecycleLock], but cleanup runs on the caller's thread
      * and does not wait for a frame. Calling it twice is fine.
      */
     fun close() {
         val screens: List<DslDataStore>
+        val pointers: List<PointerOwner>
         synchronized(lifecycleLock) {
             if(closed) return
             closed = true
             screens = createdScreens.toList()
             createdScreens.clear()
             mountedScreens.clear()
+            pointers = takeAllPointers()
         }
         val failures = CleanupFailures()
+        // Before any screen state is disposed: pointerCancel may still read the state it clears.
+        failures.run { cancelOwners(pointers) }
         screens.forEach { screen -> failures.run { screen.dslScreen.closeFromRoot() } }
         val sessionEntries = sessionPropertyMap.values.toList()
         sessionPropertyMap.clear()
@@ -221,6 +236,133 @@ class DslRoot(
     /** Forget a screen store whose terminal release has finished, even if that release failed. */
     internal fun unregisterScreen(store: DslDataStore) {
         synchronized(lifecycleLock) { createdScreens -= store }
+    }
+
+    /**
+     * The component that owns each mouse button's current press, once that component decided to
+     * consume it. One slot per button: a press belongs to exactly one component, and buttons are
+     * independent.
+     */
+    private val pointerOwners = arrayOfNulls<PointerOwner>(MouseButton.entries.size)
+
+    /**
+     * Record that [owner] consumed the press of [mouseButton] and keeps the interaction until the
+     * matching release (or an explicit cancel).
+     *
+     * Controls call this only after they have actually decided to take the press. A press nobody
+     * consumed leaves no owner, so ordinary clicks stay press-only events.
+     *
+     * [owner] must be the component instance in this root's tree (the decorative wrappers' `instance`).
+     * A different root, or a component that has no store, fails loudly: that is a programming error,
+     * not a gesture. A call from a closed or currently unmounted screen is ignored, because there is
+     * no live tree the release could be routed through.
+     */
+    fun capturePointer(mouseButton: MouseButton, owner: DslComponent) {
+        checkOpen("capturing a pointer interaction")
+        val store = requireNotNull(owner.dataStore) {
+            "capturePointer needs a component mounted in this root, but ${owner::class.simpleName} has no data store"
+        }
+        require(store.root === this) {
+            "capturePointer needs a component of this root; the component belongs to another root"
+        }
+        val screen = store.dslScreen
+        val identity = owner.identity
+        val replaced = synchronized(lifecycleLock) {
+            if(closed || screen.isClosed || !mountedScreens.contains(screen)) return
+            val index = mouseButton.ordinal
+            pointerOwners[index].also {
+                pointerOwners[index] = PointerOwner(identity, owner, screen, mouseButton)
+            }
+        }
+        replaced?.let { cancelOwner(it) }
+    }
+
+    /**
+     * Cancel every captured interaction, without activating anything, changing a value or playing a
+     * sound.
+     *
+     * The core does not receive native focus-loss events; a backend must call this from its existing
+     * window/screen focus hook, and when it stops rendering a screen that is still open. It is also
+     * the final cleanup door: calling it after [close] is a no-op.
+     */
+    fun cancelPointers() {
+        cancelOwners(takeAllPointers())
+    }
+
+    /** End one button's captured interaction, used before dispatching a new press of that button. */
+    internal fun cancelPointer(mouseButton: MouseButton) {
+        val owner = synchronized(lifecycleLock) {
+            pointerOwners[mouseButton.ordinal].also { pointerOwners[mouseButton.ordinal] = null }
+        }
+        owner?.let { cancelOwner(it) }
+    }
+
+    /**
+     * Cancel only the interactions owned by [screen], before its state is disposed.
+     *
+     * Every matching slot is detached first and every callback runs even when an earlier one throws,
+     * so one broken cleanup cannot leave another screen's gesture attached.
+     */
+    internal fun cancelPointers(screen: DslScreen) {
+        val owners = synchronized(lifecycleLock) {
+            pointerOwners.indices.mapNotNull { index ->
+                val owner = pointerOwners[index] ?: return@mapNotNull null
+                if(owner.screen !== screen) null else {
+                    pointerOwners[index] = null
+                    owner
+                }
+            }
+        }
+        cancelOwners(owners)
+    }
+
+    /** Remove the release target before it is delivered, so one release can never be delivered twice. */
+    internal fun takePointer(mouseButton: MouseButton): PointerOwner? = synchronized(lifecycleLock) {
+        pointerOwners[mouseButton.ordinal].also { pointerOwners[mouseButton.ordinal] = null }
+    }
+
+    /**
+     * Cancel this screen's owners whose identity is no longer in its freshly built tree.
+     *
+     * A screen calls this after a successful build and before it renders: a removed or virtualized
+     * owner is told to cancel while its screen state still exists, and a failed build - which leaves
+     * the previous complete tree in place - never reaches this sweep. Only materialized children count:
+     * an item that was never built cannot keep a gesture alive. Same-id reuse across frames is the same
+     * logical owner by contract, so a present identity is not canceled.
+     */
+    internal fun reconcilePointers(screen: DslScreen) {
+        val identities = HashSet<DslId>()
+        fun collect(component: DslComponent) {
+            identities.add(component.identity)
+            component.children.forEach(::collect)
+        }
+        screen.children.forEach(::collect)
+        val missing = synchronized(lifecycleLock) {
+            pointerOwners.indices.mapNotNull { index ->
+                val owner = pointerOwners[index] ?: return@mapNotNull null
+                if(owner.screen !== screen || owner.identity in identities) null else {
+                    pointerOwners[index] = null
+                    owner
+                }
+            }
+        }
+        cancelOwners(missing)
+    }
+
+    private fun takeAllPointers(): List<PointerOwner> = synchronized(lifecycleLock) {
+        val owners = pointerOwners.filterNotNull()
+        pointerOwners.fill(null)
+        owners
+    }
+
+    private fun cancelOwner(owner: PointerOwner) {
+        owner.component.pointerCancel(owner.button)
+    }
+
+    private fun cancelOwners(owners: List<PointerOwner>) {
+        val failures = CleanupFailures()
+        owners.forEach { owner -> failures.run { cancelOwner(owner) } }
+        failures.throwIfAny()
     }
 
     /** How many stores this root still owns; exposed internally so lifecycle tests need no reflection. */
@@ -251,8 +393,13 @@ class DslRoot(
 
             override fun remove(child: DslChild) {
                 checkOpen("unmounting a screen")
-                group.remove(child)
-                (child.currentComponent() as? DslScreen)?.let { mountedScreens.remove(it) }
+                val screen = child.currentComponent() as? DslScreen
+                val failures = CleanupFailures()
+                // Hiding a screen ends the gestures it owns; cancel while its state is still alive.
+                failures.run { screen?.let { cancelPointers(it) } }
+                failures.run { group.remove(child) }
+                mountedScreens.remove(screen)
+                failures.throwIfAny()
             }
         }
     }

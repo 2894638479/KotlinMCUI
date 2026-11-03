@@ -13,7 +13,7 @@ parent: Dev
 | `DslComponentMetadata` | 元数据与无障碍 | `modifier`、`transform`、`instance`、`focusable`、`tooltip`、`narration`、`narratable`、`highlightable`、`preeditArea`、`selfRenderPreedit` |
 | `DslComponentAlign` | 测量与对齐适配 | `rect`、`contentMinWidth/Height`、`alignableHorizontal/Vertical` |
 | `DslComponentNavigator` | 焦点导航 | `viewHorizontal`、`viewVertical`、`viewSequential` |
-| `DslComponentEvent` | 输入事件 | `render`、`keyDown/Up`、`mouseDown/Up/Move`、`mouseScroll*`、`charTyped`、`dropFiles`、`testHit` |
+| `DslComponentEvent` | 输入事件 | `render`、`keyDown/Up`、`mouseDown/Up/Move`、`mouseUpTo`、`pointerCancel`、`mouseScroll*`、`charTyped`、`dropFiles`、`testHit` |
 | `DslComponentGlobalEvent` | 全局状态变更 | `globalFocusChanged`、`globalHoverChanged`、`globalPreedit` |
 | `DslComponent` | 之上全部 + `build` / `layoutHorizontal` / `layoutVertical` | |
 
@@ -82,7 +82,7 @@ fun DslChild.background(color: Color? = null) = change {
 | `onFilesDropped` | 文件拖放 |
 | `scissor` | 裁绘制并裁输入；输入上只筛按下/拖放/滚轮，移动与松开透传 |
 
-`clickable` 的两个细节：`enabled = false` 时它**整体短路返回内层**，而不是产生一个"禁用态装饰器"；它命中后**无条件消费**事件，且不在意具体是哪个鼠标键——同一个矩形里如果叠了两个可点组件，靠后者会被挡住。
+`clickable` 的两个细节：`enabled = false` 时它**整体短路返回内层**，而不是产生一个"禁用态装饰器"；它只响应左键，命中后**无条件消费左键按下**——同一个矩形里如果叠了两个可点组件，靠后者会被挡住。按下即激活，没有释放生命周期，因此不参与指针捕获。
 
 ## 生命周期
 每帧对每个组件按固定顺序调用：

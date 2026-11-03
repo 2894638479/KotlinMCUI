@@ -16,6 +16,7 @@ import io.github.u2894638479.kotlinmcui.context.mixed
 import io.github.u2894638479.kotlinmcui.context.scaled
 import io.github.u2894638479.kotlinmcui.context.unscaled
 import io.github.u2894638479.kotlinmcui.dsl.local
+import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
 import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.image.ImageHolder
@@ -217,6 +218,13 @@ private fun DslChild.transform(getTransform:DslComponent.(DslComponent) -> Trans
         override fun mouseMove() = context(getTransform(it).invert() * mouse) { it.mouseMove() }
         context(eventModifier: KeyModifiers, mouse: Position)
         override fun mouseUp(mouseButton: MouseButton) = context(getTransform(it).invert() * mouse) { it.mouseUp(mouseButton) }
+        context(eventModifier: KeyModifiers, mouse: Position)
+        override fun mouseUpTo(target: DslId, mouseButton: MouseButton): Boolean? {
+            // A matching instance is this wrapper's own logical component: letting its mouseUp do the
+            // inversion keeps the transform applied exactly once.
+            if(instance.identity == target) return instance.mouseUp(mouseButton)
+            return context(getTransform(it).invert() * mouse) { it.mouseUpTo(target, mouseButton) }
+        }
         context(mouse: Position)
         override fun mouseScrollVertical(amount: Double) = context(getTransform(it).invert() * mouse) { it.mouseScrollVertical(amount) }
         context(mouse: Position)

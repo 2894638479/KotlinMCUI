@@ -297,18 +297,29 @@ fun EditableText(
 
             context(eventModifier: KeyModifiers, mouse: Position)
             override fun mouseDown(mouseButton: MouseButton): Boolean {
-                if (mouse !in instance.rect) return delegate.mouseDown(mouseButton)
+                if (mouseButton != MouseButton.LEFT || mouse !in instance.rect) return delegate.mouseDown(mouseButton)
                 editable.check()
                 blinkBeginNano = System.nanoTime()
                 mouseDown = Unit
                 cursorPos = mouseHitPos(mouse, alignedLines)
                 editable.cursor2 = null
+                instance.dataStore?.root?.capturePointer(MouseButton.LEFT, instance)
                 return true
             }
 
             context(eventModifier: KeyModifiers, mouse: Position)
-            override fun mouseUp(mouseButton: MouseButton): Boolean =
-                delegate.mouseUp(mouseButton) || mouseDown == Unit.also { mouseDown = null }
+            override fun mouseUp(mouseButton: MouseButton): Boolean {
+                val delegated = delegate.mouseUp(mouseButton)
+                if (mouseButton != MouseButton.LEFT) return delegated
+                val wasDown = mouseDown == Unit
+                mouseDown = null
+                return delegated || wasDown
+            }
+
+            override fun pointerCancel(mouseButton: MouseButton) {
+                delegate.pointerCancel(mouseButton)
+                if (mouseButton == MouseButton.LEFT) mouseDown = null
+            }
 
             context(mouse: Position)
             override fun mouseMove() {

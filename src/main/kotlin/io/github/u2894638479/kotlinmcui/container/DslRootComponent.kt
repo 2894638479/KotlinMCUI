@@ -64,8 +64,22 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
     context(eventModifier: KeyModifiers, mouse: Position)
     override fun mouseDown(mouseButton: MouseButton): Boolean {
         root.checkOpen("handling mouse input")
+        // A new press of this button ends the previous interaction before anyone can take the new one.
+        root.cancelPointer(mouseButton)
         takeFocusUnderPointer()
         return super.mouseDown(mouseButton)
+    }
+
+    context(eventModifier: KeyModifiers, mouse: Position)
+    override fun mouseUp(mouseButton: MouseButton): Boolean {
+        root.checkOpen("handling mouse input")
+        val owner = root.takePointer(mouseButton) ?: return super.mouseUp(mouseButton)
+        // Directed through the current tree: a rebuilt tree (or an earlier sibling that now consumes
+        // releases) must not steal the end of this gesture. The owner's identity is the stable target;
+        // if it is gone, the old component is told to cancel and the release is still consumed.
+        val delivered = children.firstNotNullOfOrNull { it.mouseUpTo(owner.identity, mouseButton) }
+        if(delivered == null) owner.component.pointerCancel(mouseButton)
+        return true
     }
 
     context(eventModifier: KeyModifiers)

@@ -189,11 +189,13 @@ private open class SliderImpl(
 
     context(eventModifier: KeyModifiers, mouse: Position)
     override fun mouseDown(mouseButton: MouseButton): Boolean {
+        if (mouseButton != MouseButton.LEFT) return delegate.mouseDown(mouseButton)
         if (delegate.mouseDown(mouseButton)) return true
         if (mouse in instance.rect) {
             instance.dataStore?.root?.rootUtils?.playButtonSound()
             alreadyDown = true
             setProgress(mouse)
+            instance.dataStore?.root?.capturePointer(MouseButton.LEFT, instance)
             return true
         }
         return false
@@ -208,7 +210,16 @@ private open class SliderImpl(
 
     context(eventModifier: KeyModifiers, mouse: Position)
     override fun mouseUp(mouseButton: MouseButton): Boolean {
-        return delegate.mouseUp(mouseButton) || alreadyDown.also { alreadyDown = false }
+        val delegated = delegate.mouseUp(mouseButton)
+        if (mouseButton != MouseButton.LEFT) return delegated
+        val wasDown = alreadyDown
+        alreadyDown = false
+        return delegated || wasDown
+    }
+
+    override fun pointerCancel(mouseButton: MouseButton) {
+        delegate.pointerCancel(mouseButton)
+        if (mouseButton == MouseButton.LEFT) alreadyDown = false
     }
 
     override val focusable get() = true

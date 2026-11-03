@@ -5,6 +5,9 @@ import io.github.u2894638479.kotlinmcui.container.DslDataStore
 import io.github.u2894638479.kotlinmcui.container.DslRootState
 import io.github.u2894638479.kotlinmcui.context.DslIdContext
 import io.github.u2894638479.kotlinmcui.context.DslScaleContext
+import io.github.u2894638479.kotlinmcui.identity.DslId
+import io.github.u2894638479.kotlinmcui.input.KeyModifiers
+import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.rect.contains
 
@@ -35,6 +38,27 @@ interface DslComponent: DslComponentNavigator, DslComponentAlign, DslComponentEv
      * mounted tree, and reading [isFocused] or [isHovered] on it fails loudly instead of guessing.
      */
     val dataStore: DslDataStore? get() = null
+
+    /**
+     * Deliver a captured release to the component identified by [target].
+     *
+     * This is the directed counterpart of the ordinary child-order [DslComponentEvent.mouseUp]: the
+     * release follows the current tree to the owner recorded for the press, instead of stopping at
+     * whatever sibling happens to consume it now. Returns `null` when [target] is not in this subtree,
+     * otherwise the target's own `mouseUp` result.
+     *
+     * The default matches this component's outermost [instance] and recurses through its materialized
+     * children. A wrapper that rewrites or suppresses descendant events, or that changes pointer
+     * coordinates, must override this together with its `mouseUp`; transform wrappers invert their
+     * own transform once before descending. A wrapper that only adds side effects to `mouseUp` is
+     * reached because the default dispatches through the outermost instance.
+     */
+    context(eventModifier: KeyModifiers, mouse: Position)
+    fun mouseUpTo(target: DslId, mouseButton: MouseButton): Boolean? {
+        if(instance.identity == target) return instance.mouseUp(mouseButton)
+        for(child in instance.children) child.mouseUpTo(target, mouseButton)?.let { return it }
+        return null
+    }
 
     /** Build children and initialise state. Called once before layout. */
     fun build() {}
