@@ -12,8 +12,8 @@ import io.github.u2894638479.kotlinmcui.context.scaled
 import io.github.u2894638479.kotlinmcui.dsl.*
 import io.github.u2894638479.kotlinmcui.dsl.decorator.scissor
 import io.github.u2894638479.kotlinmcui.math.Axis
-import io.github.u2894638479.kotlinmcui.math.Measure
 import io.github.u2894638479.kotlinmcui.math.Position
+import io.github.u2894638479.kotlinmcui.math.rect.contains
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.math.align.Align
 import io.github.u2894638479.kotlinmcui.math.align.Aligner
@@ -84,18 +84,42 @@ private fun LazyScrollable(
     val scrollerProp = scrollerProp ?: local { Scroller.empty }
     val scrollProp = scrollProp ?: local.animatable { 0.0 }
     val delegate = DslScopeImpl(identity, modifier, ctx, function)
+    // Layout and item materialisation run after the declaration scope has been left. Freeze the
+    // scope here so the deferred work cannot pick up the screen's scale, colour or identity.
+    val declarationIdentity = delegate.identity
+    val declarationScale = delegate.scale
+    val declarationColor = ctx.color
+    fun <T> inDeclarationScope(block: () -> T): T = ctx.withIdentity(declarationIdentity) {
+        ctx.withScale(declarationScale) {
+            ctx.withColor(declarationColor) { block() }
+        }
+    }
     collect(object : DslScope by delegate {
         var scroller by scrollerProp
+
         private var visibleChildren: List<DslComponent> = emptyList()
+        private var builtFrame = ULong.MAX_VALUE
+        private val builtChildren = mutableSetOf<DslComponent>()
+
+        /** Build a virtual child at most once per frame; a repeated layout only repositions it. */
+        private fun ensureBuilt(child: DslComponent) {
+            if (builtFrame != ctx.dataStore.frameIndex) {
+                builtFrame = ctx.dataStore.frameIndex
+                builtChildren.clear()
+            }
+            if (builtChildren.add(child)) child.build()
+        }
 
         override fun globalFocusChanged(newFocus: DslId?, source: FocusSource) {
             super.globalFocusChanged(newFocus, source)
             if (newFocus == null || autoScroll == null || source !in autoScroll.sources) return
             val child = children.firstOrNull { it.testHit { it.takeIf { it.identity == newFocus } } != null } ?: return
-            scroller.scrollTo(child.identity, autoScroll.constraint)
+            inDeclarationScope { scroller.scrollTo(child.identity, autoScroll.constraint) }
         }
 
-        override fun build() {
+        override fun build() = inDeclarationScope {
+            // The item declarations run in this build, after the caller's lexical colour scope has
+            // been left; they must capture the scope the list itself was declared in.
             instance.children.buildThis(ctx, function)
             instance.children.forEach { it.attachInstance() }
         }
@@ -112,17 +136,17 @@ private fun LazyScrollable(
         override fun layoutVertical() = layoutAxis(Axis.Vertical)
         override fun layoutHorizontal() = layoutAxis(Axis.Horizontal)
 
-        private fun layoutAxis(layoutAxis: Axis) {
-            // Only handle layout on the scroll axis; delegate cross-axis.
-            if (layoutAxis != axis) return delegate.run {
-                if (axis == Axis.Vertical) layoutHorizontal() else layoutVertical()
-            }
+        private fun layoutAxis(layoutAxis: Axis) = inDeclarationScope {
+            // Cross-axis layout only applies to materialised children. Laying out every child here
+            // would execute content that is still outside the viewport (a late container materialises
+            // in vertical layout); the scroll-axis pass loads the visible range first.
+            if (layoutAxis != axis) return@inDeclarationScope layoutCrossAxis(layoutAxis)
 
             val scroller = createLazyScroller()
             scroller.updateScroll()
             val visibleIndices = scroller.updateIndex()
             visibleChildren = if (visibleIndices.isEmpty()) emptyList()
-            else children.subList(visibleIndices.first, visibleIndices.last + 1)
+            else children.subList(visibleIndices.first, visibleIndices.last + 1).toList()
 
             val rect = instance.rect
             val move = (scroller.scroll - scroller.offset).scaled
@@ -133,6 +157,22 @@ private fun LazyScrollable(
             else visibleChildren.forEach { it.layoutHorizontal() }
             this.scroller = scroller
         }
+
+        private fun layoutCrossAxis(crossAxis: Axis) {
+            if (visibleChildren.isEmpty()) return
+            Aligner.simplePlace.align(instance.rect.bound(crossAxis), visibleChildren.map { it.alignable(crossAxis) })
+            if (crossAxis == Axis.Vertical) visibleChildren.forEach { it.layoutVertical() }
+            else visibleChildren.forEach { it.layoutHorizontal() }
+        }
+
+        // Only materialised children are hit-test targets: an unbuilt child has no meaningful rect,
+        // and its zero rect would otherwise sit at the viewport origin.
+        override fun <T> testHit(mouse: Position, get: (DslComponent) -> T?): T? =
+            visibleChildren.firstNotNullOfOrNull { it.testHit(mouse, get) }
+                ?: if (mouse in instance.rect) get(instance) else null
+
+        override fun <T> testHit(get: (DslComponent) -> T?): T? =
+            visibleChildren.firstNotNullOfOrNull { it.testHit(get) } ?: get(instance)
 
         context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
         override fun <RP> render() = visibleChildren.asReversed().forEach { it.render() }
@@ -155,13 +195,15 @@ private fun LazyScrollable(
         context(mouse: Position)
         private fun handleScroll(amount: Double): Double {
             val remain = amount * -sensitivity
-            scroller.run {
-                updateScroll()
-                val before = rawScroll
-                scroll(remain)
-                updateScroll()
-                val after = rawScroll
-                return (remain - (after - before)) / -sensitivity
+            return inDeclarationScope {
+                scroller.run {
+                    updateScroll()
+                    val before = rawScroll
+                    scroll(remain)
+                    updateScroll()
+                    val after = rawScroll
+                    (remain - (after - before)) / -sensitivity
+                }
             }
         }
 
@@ -175,37 +217,39 @@ private fun LazyScrollable(
          * `items[i]` triggers build + layout of child [i] and caches the
          * result for subsequent access.
          */
-        private fun createLazyScroller(): Scroller = object : Scroller {
-            override val scale = ctx.scale
-            override val low by instance.rect.bound(axis)::low
-            override val high by instance.rect.bound(axis)::high
+        private fun createLazyScroller(): Scroller = inDeclarationScope {
+            object : Scroller {
+                override val scale = declarationScale
+                override val low by instance.rect.bound(axis)::low
+                override val high by instance.rect.bound(axis)::high
 
-            override val items = object : AbstractList<Scroller.Item>() {
-                private val cache = MutableList<Scroller.Item?>(children.size) { null }
-                override val size by cache::size
-                override fun get(index: Int) = cache[index] ?: loadItem(index).also { cache[index] = it }
+                override val items = object : AbstractList<Scroller.Item>() {
+                    private val cache = MutableList<Scroller.Item?>(children.size) { null }
+                    override val size by cache::size
+                    override fun get(index: Int) = cache[index] ?: loadItem(index).also { cache[index] = it }
+                }
+
+                override var offset by with(ctx) { local { 0.0 } }
+                override var rawScroll by with(ctx) { local { 0.0 } }
+                override var scroll by scrollProp
+                override var scrollIndex by with(ctx) { local { 0 } }
+
+                // Resolve identities against the child list: asking an item for its
+                // identity would load it, which would defeat the whole point.
+                override fun indexOf(identity: DslId) = children.indexOfFirst { it.identity == identity }
             }
-
-            override var offset by local { 0.0 }
-            override var rawScroll by local { 0.0 }
-            override var scroll by scrollProp
-            override var scrollIndex by local { 0 }
-
-            // Resolve identities against the child list: asking an item for its
-            // identity would load it, which would defeat the whole point.
-            override fun indexOf(identity: DslId) = children.indexOfFirst { it.identity == identity }
         }
 
-        private fun loadItem(index: Int): Scroller.Item {
+        private fun loadItem(index: Int): Scroller.Item = inDeclarationScope {
             val child = children[index]
-            val size: Measure = child.run {
-                build()
-                val crossAxis = if (axis == Axis.Vertical) Axis.Horizontal else Axis.Vertical
-                Aligner.simplePlace.align(rect.bound(crossAxis), listOf(alignable(crossAxis)))
-                layoutAxis(crossAxis)
-                outerMinSize(axis)
-            }
-            return object : Scroller.Item {
+            ensureBuilt(child)
+            val crossAxis = if (axis == Axis.Vertical) Axis.Horizontal else Axis.Vertical
+            // The cross-axis range comes from this viewport, not from the child's stale or empty rect:
+            // the first measurement of an item happens before any layout has placed it.
+            Aligner.simplePlace.align(instance.rect.bound(crossAxis), listOf(child.alignable(crossAxis)))
+            if (crossAxis == Axis.Vertical) child.layoutVertical() else child.layoutHorizontal()
+            val size = child.outerMinSize(axis)
+            object : Scroller.Item {
                 override val identity get() = child.identity
                 override val size = size
             }

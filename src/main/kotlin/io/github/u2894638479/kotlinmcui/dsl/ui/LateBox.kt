@@ -18,7 +18,7 @@ import io.github.u2894638479.kotlinmcui.container.DslScopeImpl
 context(ctx: DslContext)
 fun LateBox(modifier: Modifier = Modifier,id:Any? = null,content:context(DslContext) Rect.() -> Unit) = collect(
     object : DslScope by DslScopeImpl(newChildId(id ?: content::class),modifier,ctx,{}) {
-        /** Frame the content was last executed in, so a second layout pass is a no-op. */
+        /** Frame the content was materialised in, so its declarations run once per frame. */
         private var builtFrame = ULong.MAX_VALUE
 
         /** Theme colour in effect where this LateBox was declared; the content runs much later. */
@@ -27,14 +27,15 @@ fun LateBox(modifier: Modifier = Modifier,id:Any? = null,content:context(DslCont
         override fun build() {}
         override fun layoutHorizontal() {}
         override fun layoutVertical() {
-            // Some parents lay their children out more than once per frame; running
-            // the content again would collect the same children a second time.
-            if(builtFrame == ctx.dataStore.frameIndex) return
-            builtFrame = ctx.dataStore.frameIndex
-
             val children = instance.children
-            ctx.withColor(color) { children.buildThis(ctx) { instance.rect.content() } }
-            children.forEach { it.attachInstance();it.build() }
+            if (builtFrame != ctx.dataStore.frameIndex) {
+                builtFrame = ctx.dataStore.frameIndex
+                // The body observes the rect allocated at this point. It runs once per frame: a later
+                // same-frame layout moves the existing children instead of declaring them again.
+                ctx.withColor(color) { children.buildThis(ctx) { instance.rect.content() } }
+                children.forEach { it.attachInstance(); it.build() }
+            }
+
             Aligner.simplePlace.align(rect.bound(Axis.Horizontal),children.map { it.alignable(Axis.Horizontal) })
             children.forEach { it.layoutHorizontal() }
             Aligner.simplePlace.align(rect.bound(Axis.Vertical),children.map { it.alignable(Axis.Vertical) })

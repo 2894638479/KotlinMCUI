@@ -10,6 +10,7 @@ import io.github.u2894638479.kotlinmcui.math.Measure.Companion.max
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.align.Aligner
 import io.github.u2894638479.kotlinmcui.math.rect.MutRect
+import io.github.u2894638479.kotlinmcui.math.rect.width
 import io.github.u2894638479.kotlinmcui.modifier.Modifier
 
 open class DslText(
@@ -35,7 +36,30 @@ open class DslText(
     }
     open fun processChars(chars:List<List<DslRenderableChar>>) = chars
 
-    val processedChars by lazy { processChars(chars) }
+    /**
+     * Characters after [processChars], cached while the allocated width is unchanged.
+     *
+     * Width-dependent subclasses (such as auto-folding text) must be re-processed when the rect
+     * changes during a frame, so this is not an unconditional per-frame cache. A width-independent
+     * subclass pays only a width comparison on repeated reads.
+     */
+    private var processedWidth: Measure? = null
+    private var cachedProcessedChars: List<List<DslRenderableChar>>? = null
+    private var cachedContentMinWidth: Measure? = null
+    private var cachedContentMinHeight: Measure? = null
+
+    private fun processedForCurrentWidth(): List<List<DslRenderableChar>> {
+        val width = instance.rect.width
+        if (cachedProcessedChars != null && processedWidth == width) return cachedProcessedChars!!
+        return processChars(chars).also {
+            cachedProcessedChars = it
+            processedWidth = width
+            cachedContentMinWidth = null
+            cachedContentMinHeight = null
+        }
+    }
+
+    val processedChars get() = processedForCurrentWidth()
 
     fun lines(): List<DslTextLine> {
         val rect = instance.rect
@@ -45,10 +69,19 @@ open class DslText(
         }.also { verticalAligner.align(rect.top, rect.bottom,it) }
     }
 
-    override val contentMinHeight by lazy {
-        max(processedChars.totalHeight(font, defaultLineHeight),super.contentMinHeight)
+    override val contentMinHeight get(): Measure {
+        // Resolve the width-dependent processing first: it invalidates the derived minimums
+        // when the rect changed, even if no other accessor ran in between.
+        val processed = processedForCurrentWidth()
+        return cachedContentMinHeight ?: max(processed.totalHeight(font, defaultLineHeight),super.contentMinHeight).also {
+            cachedContentMinHeight = it
+        }
     }
-    override val contentMinWidth by lazy {
-        max(processedChars.totalWidth(font),super.contentMinWidth)
+
+    override val contentMinWidth get(): Measure {
+        val processed = processedForCurrentWidth()
+        return cachedContentMinWidth ?: max(processed.totalWidth(font),super.contentMinWidth).also {
+            cachedContentMinWidth = it
+        }
     }
 }
