@@ -4,6 +4,9 @@ import io.github.u2894638479.kotlinmcui.backend.DslRootRenderer
 import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.component.FocusSource
 import io.github.u2894638479.kotlinmcui.input.Key
+import io.github.u2894638479.kotlinmcui.input.KeyModifiers
+import io.github.u2894638479.kotlinmcui.input.MouseButton
+import java.nio.file.Path
 import io.github.u2894638479.kotlinmcui.component.alignable
 import io.github.u2894638479.kotlinmcui.component.attachInstance
 import io.github.u2894638479.kotlinmcui.component.outerMinSize
@@ -174,12 +177,43 @@ private fun LazyScrollable(
         override fun <T> testHit(get: (DslComponent) -> T?): T? =
             visibleChildren.firstNotNullOfOrNull { it.testHit(get) } ?: get(instance)
 
+        context(eventModifier: KeyModifiers)
+        override fun keyDown(key: Key, scanCode: Int) = visibleChildren.firstOrNull { it.keyDown(key, scanCode) } != null
+
+        context(eventModifier: KeyModifiers)
+        override fun keyUp(key: Key, scanCode: Int) = visibleChildren.firstOrNull { it.keyUp(key, scanCode) } != null
+
+        override fun charTyped(c: Char) = visibleChildren.firstOrNull { it.charTyped(c) } != null
+
+        context(mouse: Position)
+        override fun dropFiles(files: Array<Path>) = visibleChildren.firstOrNull { it.dropFiles(files) } != null
+
+        context(eventModifier: KeyModifiers, mouse: Position)
+        override fun mouseDown(mouseButton: MouseButton) = visibleChildren.firstOrNull { it.mouseDown(mouseButton) } != null
+
+        context(eventModifier: KeyModifiers, mouse: Position)
+        override fun mouseUp(mouseButton: MouseButton) = visibleChildren.firstOrNull { it.mouseUp(mouseButton) } != null
+
+        context(mouse: Position)
+        override fun mouseMove() = visibleChildren.forEach { it.mouseMove() }
+
+        context(eventModifier: KeyModifiers, mouse: Position)
+        override fun mouseUpTo(target: DslId, mouseButton: MouseButton): Boolean? {
+            if(instance.identity == target) return instance.mouseUp(mouseButton)
+            for(child in visibleChildren) child.mouseUpTo(target, mouseButton)?.let { return it }
+            return null
+        }
+
         context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
         override fun <RP> render() = visibleChildren.asReversed().forEach { it.render() }
 
         context(mouse: Position)
         override fun mouseScrollVertical(amount: Double): Double {
-            val remain = delegate.mouseScrollVertical(amount)
+            var remain = amount
+            for(child in visibleChildren) {
+                if(remain == 0.0) break
+                remain = child.mouseScrollVertical(remain)
+            }
             // Shift+scroll on LazyRow acts as horizontal scroll
             if (axis != Axis.Vertical && !root.input.isKeyDown(Key.LEFT_SHIFT)) return remain
             return handleScroll(remain)
@@ -187,7 +221,11 @@ private fun LazyScrollable(
 
         context(mouse: Position)
         override fun mouseScrollHorizontal(amount: Double): Double {
-            val remain = delegate.mouseScrollHorizontal(amount)
+            var remain = amount
+            for(child in visibleChildren) {
+                if(remain == 0.0) break
+                remain = child.mouseScrollHorizontal(remain)
+            }
             if (axis != Axis.Horizontal) return remain
             return handleScroll(remain)
         }

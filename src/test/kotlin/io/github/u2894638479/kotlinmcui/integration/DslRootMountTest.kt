@@ -6,6 +6,7 @@ import io.github.u2894638479.kotlinmcui.container.DslRoot
 import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.dsl.decorator.tooltip
+import io.github.u2894638479.kotlinmcui.dsl.decorator.clickable
 import io.github.u2894638479.kotlinmcui.dsl.stable
 import io.github.u2894638479.kotlinmcui.dsl.ui.Column
 import io.github.u2894638479.kotlinmcui.dsl.ui.EditableText
@@ -179,6 +180,54 @@ class DslRootMountTest {
         } finally {
             root.close()
         }
+    }
+
+    @Test
+    fun `a stale handle cannot cancel a capture on a remounted screen`() {
+        val root = TestRoot.newRoot()
+        try {
+            val screen = page(root, "remount")
+            val stale = root.children.collect(screen)
+            render(screen)
+            root.children.remove(stale)
+            val current = root.children.collect(screen)
+            val owner = screen.children.first()
+            root.capturePointer(io.github.u2894638479.kotlinmcui.input.MouseButton.LEFT, owner)
+            assertFailsWith<IllegalStateException> { root.children.remove(stale) }
+            assertEquals(1, root.children.size)
+            assertSame(owner, root.takePointer(io.github.u2894638479.kotlinmcui.input.MouseButton.LEFT)?.component)
+            root.children.remove(current)
+        } finally { root.close() }
+    }
+
+    @Test
+    fun `root close empties a previously obtained children view`() {
+        val root = TestRoot.newRoot()
+        val view = root.children
+        root.children.collect(page(root))
+        assertEquals(1, view.size)
+        root.close()
+        assertTrue(view.isEmpty())
+    }
+
+    @Test
+    fun `closing a mounted screen detaches its input tree`() {
+        val root = TestRoot.newRoot()
+        var activations = 0
+        try {
+            val screen = TestRoot.screen(root, "terminal") {
+                Spacer(Modifier.size(30.px, 30.px), "target").clickable { activations++ }
+            }
+            root.children.collect(screen)
+            render(screen)
+            screen.close()
+            assertTrue(screen.children.isEmpty())
+            val position = Position(5.px, 5.px)
+            context(io.github.u2894638479.kotlinmcui.input.KeyModifiers(), position) {
+                root.component.mouseDown(io.github.u2894638479.kotlinmcui.input.MouseButton.LEFT)
+            }
+            assertEquals(0, activations)
+        } finally { root.close() }
     }
 
     @Test

@@ -158,32 +158,21 @@ class DslDataStore(
         root.propertyClock.beginScreenFrame()
         frameIndex++
         var buildFinished = false
-        var primary: Throwable? = null
+        var succeeded = false
         try {
             action {
                 debugOverlay.dslRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
                 buildFinished = true
             }
-        } catch(failure: Throwable) {
-            primary = failure
-            throw failure
+            succeeded = true
         } finally {
             // A build that never reached buildFinish must not report the previous frame's DSL time.
             if(!buildFinished) debugOverlay.dslRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
-            var cleanupFailure: Throwable? = null
-            if(primary == null) {
-                try {
-                    localLifeScope.clearOutdated()
-                } catch(failure: Throwable) {
-                    cleanupFailure = failure
-                }
-            }
-            debugOverlay.frameRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
-            debugOverlay.backendRenderTimeMs = debugOverlay.frameRenderTimeMs - debugOverlay.dslRenderTimeMs
-            cleanupFailure?.let { failure ->
-                val businessFailure = primary
-                if(businessFailure == null) throw failure
-                if(businessFailure !== failure) businessFailure.addSuppressed(failure)
+            try {
+                if(succeeded) localLifeScope.clearOutdated()
+            } finally {
+                debugOverlay.frameRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
+                debugOverlay.backendRenderTimeMs = debugOverlay.frameRenderTimeMs - debugOverlay.dslRenderTimeMs
             }
         }
     }

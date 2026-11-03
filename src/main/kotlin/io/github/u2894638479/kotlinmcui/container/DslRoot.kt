@@ -222,6 +222,7 @@ class DslRoot(
             screens = createdScreens.toList()
             createdScreens.clear()
             mountedScreens.clear()
+            rootChildGroup = null
             pointers = takeAllPointers()
         }
         val failures = CleanupFailures()
@@ -344,12 +345,9 @@ class DslRoot(
      * logical owner by contract, so a present identity is not canceled.
      */
     internal fun reconcilePointers(screen: DslScreen) {
+        if(synchronized(lifecycleLock) { pointerOwners.none { it?.screen === screen } }) return
         val identities = HashSet<DslId>()
-        fun collect(component: DslComponent) {
-            identities.add(component.identity)
-            component.children.forEach(::collect)
-        }
-        screen.children.forEach(::collect)
+        screen.testHit { component -> identities.add(component.identity); null }
         val missing = synchronized(lifecycleLock) {
             pointerOwners.indices.mapNotNull { index ->
                 val owner = pointerOwners[index] ?: return@mapNotNull null
@@ -381,19 +379,26 @@ class DslRoot(
     /** How many stores this root still owns; exposed internally so lifecycle tests need no reflection. */
     internal val ownedScreenCount: Int get() = synchronized(lifecycleLock) { createdScreens.size }
 
-    private val childGroup: DslChild.Group by lazy {
-        DslChild.Group {
-            error("DslRoot.children rows are mount handles: unmount the current screen instead of replacing it")
-        }
-    }
+    private var rootChildGroup: DslChild.Group? = null
+    private fun childGroup(): DslChild.Group = rootChildGroup ?: DslChild.Group {
+        error("DslRoot.children rows are mount handles: unmount the current screen instead of replacing it")
+    }.also { rootChildGroup = it }
 
     private val childrenView: DslChild.Group by lazy {
-        val group = childGroup
-        object : DslChild.Group, List<DslComponent> by group {
-            override fun collect(child: DslComponent) = mount(group, child.asRootScreen())
+        val view = object : AbstractList<DslComponent>() {
+            private val current get() = rootChildGroup ?: DslChild.Group.empty
+            override val size get() = current.size
+            override fun get(index: Int) = current[index]
+        }
+        object : DslChild.Group, List<DslComponent> by view {
+            override fun collect(child: DslComponent): DslChild {
+                checkOpen("mounting screens")
+                return mount(childGroup(), child.asRootScreen())
+            }
 
             override fun collectAll(list: List<DslComponent>) {
                 checkOpen("mounting screens")
+                val group = childGroup()
                 val screens = list.map { it.asRootScreen() }
                 val seen = mutableSetOf<DslScreen>()
                 screens.forEach { checkMountable(it, seen) }
@@ -406,13 +411,13 @@ class DslRoot(
 
             override fun remove(child: DslChild) {
                 checkOpen("unmounting a screen")
+                val group = childGroup()
                 val screen = child.currentComponent() as? DslScreen
-                val failures = CleanupFailures()
-                // Hiding a screen ends the gestures it owns; cancel while its state is still alive.
-                failures.run { screen?.let { cancelPointers(it) } }
-                failures.run { group.remove(child) }
+                    ?: error("DslRoot.children only contains screen mount handles")
+                group.remove(child)
                 mountedScreens.remove(screen)
-                failures.throwIfAny()
+                // Hiding a screen ends the gestures it owns; cancel while its state is still alive.
+                cancelPointers(screen)
             }
         }
     }

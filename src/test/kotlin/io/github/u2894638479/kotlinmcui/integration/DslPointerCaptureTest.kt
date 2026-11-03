@@ -14,11 +14,14 @@ import io.github.u2894638479.kotlinmcui.dsl.decorator.scissor
 import io.github.u2894638479.kotlinmcui.dsl.ui.Box
 import io.github.u2894638479.kotlinmcui.dsl.ui.EditableText
 import io.github.u2894638479.kotlinmcui.dsl.ui.LazyColumn
+import io.github.u2894638479.kotlinmcui.dsl.ui.LazyRow
+import io.github.u2894638479.kotlinmcui.dsl.ui.LateBox
 import io.github.u2894638479.kotlinmcui.dsl.ui.Row
 import io.github.u2894638479.kotlinmcui.dsl.ui.ScrollBarVertical
 import io.github.u2894638479.kotlinmcui.dsl.ui.Slider
 import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
+import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.math.Axis
 import io.github.u2894638479.kotlinmcui.math.Color
@@ -33,6 +36,7 @@ import io.github.u2894638479.kotlinmcui.modifier.width
 import io.github.u2894638479.kotlinmcui.prop.StableRW
 import io.github.u2894638479.kotlinmcui.prop.value
 import io.github.u2894638479.kotlinmcui.scroll.Scroller
+import io.github.u2894638479.kotlinmcui.scroll.scroll
 import io.github.u2894638479.kotlinmcui.widget.Colors
 import kotlin.test.*
 import org.junit.jupiter.api.AfterEach
@@ -110,6 +114,7 @@ class DslPointerCaptureTest {
         var down = false
         var cancellations = 0
         var releases = 0
+        var onCancel: () -> Unit = {}
     }
 
     /** A control-shaped component that takes one button and records the coordinates it receives. */
@@ -143,6 +148,7 @@ class DslPointerCaptureTest {
                 if(mouseButton == accepts && state.down) {
                     state.down = false
                     state.cancellations++
+                    state.onCancel()
                     if(throwingCancel) error("pointerCancel failed on purpose")
                 }
             }
@@ -196,6 +202,26 @@ class DslPointerCaptureTest {
     }
 
     @Test
+    fun `failed frame keeps capture attached to the restored tree`() {
+        val state = ProbeState()
+        var failBuild = false
+        val h = Harness {
+            if(failBuild) error("failed candidate build")
+            Spacer(Modifier.size(80.px, 40.px), id = "target").pointerProbe(state)
+        }
+        val target = h.screen.children.single()
+        val center = centerOf(target)
+        assertTrue(h.down(MouseButton.LEFT, center))
+        failBuild = true
+        assertFailsWith<IllegalStateException> { h.render(center) }
+        assertEquals(0, state.cancellations)
+        failBuild = false
+        assertTrue(h.up(MouseButton.LEFT, center))
+        assertEquals(1, state.releases, "the retained old component receives the release")
+        assertEquals(0, state.cancellations)
+    }
+
+    @Test
     fun `a release outside nested transform and scissor reaches the exact local coordinates`() {
         var releasedAt: Position? = null
         val state = ProbeState()
@@ -238,6 +264,120 @@ class DslPointerCaptureTest {
         assertFalse(h.down(MouseButton.RIGHT, center))
         assertFalse(h.up(MouseButton.RIGHT, center))
         assertTrue(h.up(MouseButton.LEFT, center), "the left selection drag survived the right button")
+    }
+
+    @Test
+    fun `lazy list key dispatch ignores declared but unmaterialized items`() {
+        val keyEvents = IntArray(20)
+        val h = Harness {
+            LazyColumn(Modifier.size(100.px, 60.px)) {
+                for(index in keyEvents.indices) {
+                    Spacer(Modifier.size(100.px, 30.px), id = index).change { inner ->
+                        object : DslComponent by inner {
+                            context(eventModifier: KeyModifiers)
+                            override fun keyDown(key: Key, scanCode: Int): Boolean {
+                                keyEvents[index]++
+                                return index == keyEvents.lastIndex
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val consumed = context(KeyModifiers()) { h.screen.keyDown(Key.A, 0) }
+        assertFalse(consumed, "an unbuilt offscreen declaration cannot consume a key")
+        assertEquals(0, keyEvents.last(), "offscreen declarations receive no key events")
+        assertTrue(keyEvents.take(3).any { it > 0 }, "materialized items remain in the input path")
+    }
+
+    @Test
+    fun `pointer reconciliation avoids tree traversal without captures`() {
+        val state = ProbeState()
+        var noPositionVisits = 0
+        val h = Harness {
+            Spacer(Modifier.size(80.px, 40.px), id = "tracked").pointerProbe(state).change { inner ->
+                object : DslComponent by inner {
+                    override fun <T> testHit(get: (DslComponent) -> T?): T? {
+                        noPositionVisits++
+                        return inner.testHit(get)
+                    }
+                }
+            }
+        }
+        assertEquals(0, noPositionVisits, "a frame without capture does not walk the tree to reconcile owners")
+        val target = h.screen.children.single()
+        assertTrue(h.down(MouseButton.LEFT, centerOf(target)))
+        h.render()
+        assertTrue(noPositionVisits > 0, "a captured frame reconciles through the real screen render path")
+    }
+
+    @Test
+    fun `virtualized LazyColumn cancels a captured owner before release`() {
+        val state = ProbeState()
+        val events = mutableListOf<String>()
+        var firstBodyBuilds = 0
+        state.onCancel = { events += "cancel" }
+        lateinit var scroller: StableRW<Scroller>
+        lateinit var scrollProp: StableRW<Double>
+        val h = Harness {
+            scroller = local { Scroller.empty }
+            scrollProp = local { 0.0 }
+            LazyColumn(Modifier.size(100.px, 60.px), scroller, scrollProp) {
+                for(index in 0..20) {
+                    LateBox(Modifier.size(100.px, 30.px), id = index) {
+                        if(index == 0) {
+                            firstBodyBuilds++
+                            local.dispose(key = index) { events += "dispose" }
+                            Spacer(Modifier.size(100.px, 30.px), id = "owner").pointerProbe(state)
+                        } else Spacer(Modifier.size(100.px, 30.px), id = "item")
+                    }
+                }
+            }
+        }
+        val firstItem = h.screen.children.single().children.first()
+        val owner = firstItem.children.first()
+        val itemIdentity = firstItem.identity
+        val ownerIdentity = owner.identity
+        assertEquals(1, firstBodyBuilds)
+        assertTrue(h.down(MouseButton.LEFT, centerOf(owner)))
+        scroller.value.scroll(500.0)
+        h.render()
+        assertNotNull(h.screen.children.single().children.firstOrNull { it.identity == itemIdentity }, "the item declaration remains in the list")
+        assertNull(h.screen.testHit { it.takeIf { component -> component.identity == ownerIdentity } }, "the evicted owner is absent from the materialized tree")
+        assertEquals(1, firstBodyBuilds, "lookup must not build the offscreen LateBox again")
+        assertEquals(listOf("cancel", "dispose"), events, "capture cancellation precedes local frame cleanup")
+        assertEquals(1, state.cancellations)
+        assertFalse(h.up(MouseButton.LEFT, centerOf(owner)), "an evicted capture was already canceled")
+        assertEquals(0, state.releases)
+        assertEquals(1, state.cancellations)
+    }
+
+    @Test
+    fun `virtualized LazyRow cancels a captured owner before release`() {
+        val state = ProbeState()
+        lateinit var scroller: StableRW<Scroller>
+        lateinit var scrollProp: StableRW<Double>
+        val h = Harness {
+            scroller = local { Scroller.empty }
+            scrollProp = local { 0.0 }
+            LazyRow(Modifier.size(60.px, 100.px), scroller, scrollProp) {
+                for(index in 0..20) {
+                    val item = Spacer(Modifier.size(30.px, 100.px), id = index)
+                    if(index == 0) item.pointerProbe(state)
+                }
+            }
+        }
+        val first = h.screen.children.single().children.first()
+        val identity = first.identity
+        assertTrue(h.down(MouseButton.LEFT, centerOf(first)))
+        scroller.value.scroll(500.0)
+        h.render()
+        assertNotNull(h.screen.children.single().children.firstOrNull { it.identity == identity }, "the declaration remains in the list")
+        assertNull(h.screen.testHit { it.takeIf { component -> component.identity == identity } }, "the evicted item is absent from the materialized tree")
+        assertEquals(1, state.cancellations)
+        assertFalse(h.up(MouseButton.LEFT, centerOf(first)), "an evicted capture was already canceled")
+        assertEquals(0, state.releases)
+        assertEquals(1, state.cancellations)
     }
 
     @Test

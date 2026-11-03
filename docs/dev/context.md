@@ -60,7 +60,7 @@ UI 构建状态只在创建它的那个线程上有效。`DslContext` 在构造�
 ## 单位
 `scale` 是"用户界面缩放"，与 Minecraft 的 GUI Scale 同源。DSL 里的尺寸有两种写法：
 
-- `N.px`：物理像素，不随缩放变化
+- `N.px`：输出目标坐标单位，不随 DSL 缩放变化；不保证等于显示器物理像素
 - `N.scaled`：等于 `px * ctx.scale`，随缩放变化
 
 `scaled` 是对 `Double` / `Float` / `Int` 的扩展属性，需要 `DslScaleContext`。反向换算由 `Measure.unscaled` 提供。

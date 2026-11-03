@@ -39,21 +39,19 @@ class DslScreen private constructor(
         DslScopeImpl(DslId(dataStore), Modifier, DslContext(dataStore), {}, scaleContext = dataStore),
     )
 
-    private enum class CloseState { OPEN, CLOSING, CLOSED }
-
     private val closeLock = Any()
-    @Volatile private var closeState = CloseState.OPEN
+    @Volatile private var closed = false
 
     /**
      * Whether this screen has left the open state.
      *
-     * A closing screen is already terminal: it accepts no build, render, mount or event work. The enum
-     * is the only authority for the transition; there is no second flag to disagree with it.
+     * A closed screen is terminal: it accepts no build, render, mount or event work. The boolean is
+     * the only authority for the transition.
      */
-    val isClosed: Boolean get() = closeState != CloseState.OPEN
+    val isClosed: Boolean get() = closed
 
     internal fun checkOpen(what: String) {
-        check(closeState == CloseState.OPEN) {
+        check(!closed) {
             "this screen is closed or closing: $what is not available after DslScreen.close()"
         }
     }
@@ -73,20 +71,21 @@ class DslScreen private constructor(
 
     private fun close(notifyBackend: Boolean) {
         synchronized(closeLock) {
-            if(closeState != CloseState.OPEN) return
-            closeState = CloseState.CLOSING
+            if(closed) return
+            closed = true
         }
         val failures = CleanupFailures()
         try {
             // Before dispose: a captured control still has its interaction state to clear.
             failures.run { dataStore.root.cancelPointers(this) }
+            children = DslChild.Group()
+            overlays = DslChild.Group()
             failures.run { dataStore.dispose() }
             if(notifyBackend) failures.run { dataStore.onClose() }
         } finally {
             // Leaving the root's ownership set is part of becoming terminal, not part of success:
             // a throwing dispose or navigation callback must not leave the store retained forever.
             failures.run { dataStore.root.unregisterScreen(dataStore) }
-            synchronized(closeLock) { closeState = CloseState.CLOSED }
         }
         failures.throwIfAny()
     }
@@ -125,7 +124,7 @@ class DslScreen private constructor(
             // candidates built after that point must not become the visible tree of a dead owner.
             checkOpen("finishing a build")
         } catch(failure: Throwable) {
-            val open = closeState == CloseState.OPEN
+            val open = !closed
             children = if(open) previousChildren else DslChild.Group()
             overlays = if(open) previousOverlays else DslChild.Group()
             throw failure
