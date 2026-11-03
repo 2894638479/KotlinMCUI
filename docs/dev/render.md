@@ -18,7 +18,7 @@ parent: Dev
 后端：按自己的帧末机制提交绘制
 ```
 
-`dataStore.frame` 负责推进帧号、记录帧起始时间（动画的插值基准）、并在 `finally` 中清理过期属性。`build()` 重新执行用户 DSL、重建组件树、完成布局。`buildFinish()` 关闭 DSL 构建耗时统计，之后 `delegate.render()` 才是真正的绘制。
+`dataStore.frame` 负责推进帧号、记录帧起始时间（动画的插值基准），并始终完成耗时统计；过期 `local` 属性只在整帧成功后清理，构建或绘制失败时保留到下一次成功帧或 Screen/Root 关闭。`build()` 重新执行用户 DSL、重建组件树、完成布局。`buildFinish()` 关闭 DSL 构建耗时统计，之后 `delegate.render()` 才是真正的绘制。
 
 屏幕的 `frame` 耗时分为建树/测量布局与后续绘制两段，供调试叠层显示。后者仍包含框架的组件渲染遍历，并非仅后端代码；根节点帧末的延迟排序/重放还在这个屏幕计时之外。完整 UI CPU 要以 root 区间统计，不能直接把屏幕叠层的 `backendRenderTimeMs` 当作整个后端耗时。
 

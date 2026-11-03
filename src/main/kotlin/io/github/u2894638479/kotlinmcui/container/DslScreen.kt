@@ -93,19 +93,39 @@ class DslScreen private constructor(
     private var overlays = DslChild.Group()
     override var children = DslChild.Group()
 
+    /**
+     * Rebuild the tree into provisional child groups.
+     *
+     * A failed build restores the groups of the last successfully built tree, so a page that throws
+     * mid-body, mid-layout or while materialising an overlay/tooltip keeps answering queries with the
+     * previous complete tree. A first failed build leaves the tree empty. Components are rebuilt every
+     * frame, so restoring the old groups is enough: the failed candidate never mutated them.
+     */
     override fun build() {
         checkOpen("building")
+        val previousChildren = children
+        val previousOverlays = overlays
         children = DslChild.Group()
         overlays = DslChild.Group()
-        val ctx = DslContext(dataStore)
-        context(ctx) {
-            ctx.withScale(dataStore.scale) {
-                ctx.withIdentity(identity) {
-                    val initialOverlays = buildMainTree()
-                    buildOverlayTree(initialOverlays)
-                    buildTooltips()
+        try {
+            val ctx = DslContext(dataStore)
+            context(ctx) {
+                ctx.withScale(dataStore.scale) {
+                    ctx.withIdentity(identity) {
+                        val initialOverlays = buildMainTree()
+                        buildOverlayTree(initialOverlays)
+                        buildTooltips()
+                    }
                 }
             }
+            // A page may close its screen (or its root) from inside the DSL. That is terminal: the
+            // candidates built after that point must not become the visible tree of a dead owner.
+            checkOpen("finishing a build")
+        } catch(failure: Throwable) {
+            val open = closeState == CloseState.OPEN
+            children = if(open) previousChildren else DslChild.Group()
+            overlays = if(open) previousOverlays else DslChild.Group()
+            throw failure
         }
     }
 

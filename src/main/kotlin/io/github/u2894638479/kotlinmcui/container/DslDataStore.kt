@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Holds the platform's utils and the root it belongs to, frame timing, and four [PropertyLifeScope]
  * instances, one per boundary. Their lifetimes only ever grow:
  *
- * - [localLifeScope]: one **frame** - a property not read this frame is disposed at its end
+ * - [localLifeScope]: one **frame** - a property not read in a successful frame is disposed at its end
  * - [stableLifeScope]: one **screen** - survives frames in which the declaring code did not run,
  *   released by [dispose] when the screen closes
  * - [sessionLifeScope]: one **root** - shared by every screen mounted there, cleaned and emptied by
@@ -124,23 +124,40 @@ class DslDataStore(
     /** The root-bounded scope: shared by every screen created for this root, released by `root.close()`. */
     val sessionLifeScope = PropertyLifeScope(this, false, root.sessionPropertyMap, isSession = true)
 
+    /**
+     * Run one frame and sweep unused `local` entries only when the whole frame succeeds.
+     *
+     * A failed build or render means the frame did not reach every old local declaration, so treating
+     * the unvisited entries as removed would release state the last complete frame still owns. They
+     * stay until a later successful frame visits or drops them, or until the screen/root closes. Entries
+     * first created by a failed frame stay under the same bound; nothing here rolls back user effects.
+     *
+     * [buildFinish] marks the end of the DSL build and records its elapsed time. Rendering may still
+     * fail afterwards; that failure keeps the complete new tree and also skips the sweep.
+     */
     fun frame(action:(() -> Unit) -> Unit) {
         frameBeginNano = System.nanoTime()
         frameIndex++
+        var buildFinished = false
         var primary: Throwable? = null
         try {
             action {
                 debugOverlay.dslRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
+                buildFinished = true
             }
         } catch(failure: Throwable) {
             primary = failure
             throw failure
         } finally {
+            // A build that never reached buildFinish must not report the previous frame's DSL time.
+            if(!buildFinished) debugOverlay.dslRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
             var cleanupFailure: Throwable? = null
-            try {
-                localLifeScope.clearOutdated()
-            } catch(failure: Throwable) {
-                cleanupFailure = failure
+            if(primary == null) {
+                try {
+                    localLifeScope.clearOutdated()
+                } catch(failure: Throwable) {
+                    cleanupFailure = failure
+                }
             }
             debugOverlay.frameRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
             debugOverlay.backendRenderTimeMs = debugOverlay.frameRenderTimeMs - debugOverlay.dslRenderTimeMs
