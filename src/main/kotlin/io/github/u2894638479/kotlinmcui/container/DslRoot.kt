@@ -467,9 +467,8 @@ class DslRoot(
      * Move the focus of this root to [id], or clear it with `null`.
      *
      * This is the entry for code that has to put the cursor somewhere as a page opens - the mouse and
-     * the keyboard drive the same function internally. It is deliberately the *only* new public member:
-     * [state] stays internal, so `setHovered`, `setPreedit` and the frame counters are not part of the
-     * public surface just because focus had to be.
+     * the keyboard drive the same function internally. [state] stays internal; hover, preedit and
+     * frame counters are maintained by the tree's event and render paths.
      *
      * It does not filter by `focusable`: a target that cannot take focus is still recorded, and its
      * `isFocused` stays `false` - "the root knows the focus" and "the component reports it" are two

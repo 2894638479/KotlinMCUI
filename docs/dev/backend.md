@@ -66,6 +66,7 @@ val entryOverlay = installEntryOverlays(root) // 在挂载任何页面之前
 - 同一进程里有多个后端时，各建各的根，互不可见——框架里没有"进程根"这个概念。焦点、悬停、IME 与 session 也都是每根一份。
 - **拆除门**：`root.close()`（幂等）让"继续用这个根"变成响亮失败——访问/挂载/卸载子节点、`component.render()`、`setFocus`、创建新屏、处理键盘与指针按下、派发 IME 都会抛，晚到的一帧或输入因此不会改到一个没人看的根。它关闭该根仍拥有的所有屏，包括当前隐藏的屏，释放它们的 `stable`/`local` 状态并取消根 session；**批量关根不调用每屏的 `onClose`**，关闭后也不再补发导航。已经自行关闭的屏在终止释放完成时就从归属表移除，根不会再次关闭它。它**不**负责停你的定时器/执行器/录制器：顺序是**先 `close()`，再停你自己的驱动**。`root.isClosed` 报告状态。
 - `post` 在根关闭后两条分支都不执行：同线程分支先检查状态，异线程分支在 `sessionScope` 中被取消，且执行前再检查一次。
+- **原生失焦须调用 `root.cancelPointers()`**。核心按按钮记录拖拽的释放归属，并在屏幕隐藏、关闭或成功重建后目标消失时取消；平台失焦只有后端能观察。取消不等同于松开，不触发激活、值变化或音效。已有后端需要接入此门，本轮核心修改不代表已完成平台适配。
 
 ## 预览
 预览是工具，不是进程事实：`DslPreview.start(root)`，**显式调用**，画进你给的那个根。平台发布不会再顺带触发它。
@@ -150,7 +151,7 @@ UI 构建状态是线程受限的：`DslContext` 记录创建它的线程，所�
 
 由于**每帧都会新建一个 `DslContext`**，而组件对象会跨帧留存（它们持有创建时的上下文引用），实际约束是：`create` / `build` / `render` / 输入转发 / 关闭回调必须全部发生在同一个线程上。
 
-调度器属于根：`DslRootUtils.sessionDispatcher` 是**会话级**的主线程调度器，供属性作用域创建协程使用（`clickable { launch { } }` 就跑在它上面），预览会话也把建屏与截图派发到它。它必须是串行调度器，不能是并行池：UI 构建状态是线程受限的。
+调度器属于根：`DslRootUtils.sessionDispatcher` 是**会话级**的主线程调度器，供 `local`/`stable`/`session` 属性协程使用（`clickable { launch { } }` 就跑在它上面），预览会话也把建屏与截图派发到它。它必须是串行调度器：UI 构建状态是线程受限的。`static` 使用独立的 `Dispatchers.Default`，不会继承首次创建它的 Root 的调度器。
 
 根还持有 **`DslRoot.sessionScope`**：`SupervisorJob + sessionDispatcher`，**随 `root.close()` 取消**。要挂并发的协程用它，这样它不会活得比它操作的树更久。
 

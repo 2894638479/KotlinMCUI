@@ -32,8 +32,10 @@ nav_order: 7
 ```
 核心库不含任何 Minecraft 类型。所有平台相关能力都收敛到 `backend` 包的接口，由配套后端 mod 实现；这也是同一个 jar 能同时服务 Fabric / Forge / NeoForge 的前提。
 
+`container` 不决定入口 UI：Root 初始为空，应用组合层通过 `entry.installEntryOverlays(root)` 显式安装入口叠层。示例与调试叠层放在独立的 `demo` 产物，核心保留入口与预览 API；接入顺序和依赖见[入口](entry)。
+
 ## 一帧的完整流程
-后端每帧做两件事：把 `root.rect` 设为整屏尺寸，然后调用 `root.component.render()`。
+首次构建前初始化 `root.scale`；每帧先更新输出目标像素范围 `root.rect` 和尺度，再调用 `root.component.render()`。
 
 根（`DslRoot`）**不是**进程内唯一的：每个后端建自己的根，所有 Screen 与 Overlay 都是该根的子节点。它按 `asReversed()` 渲染子节点——这意味着**声明靠前的组件绘制在更上层**，与直觉相反，但让 `Box{}` 的层叠语义与事件命中顺序保持一致（两者都按声明顺序从前往后）。
 
@@ -79,7 +81,7 @@ nav_order: 7
 | --- | --- |
 | `context` | 上下文参数类型、`DslContext`、单位换算 |
 | `identity` | `DslId` 身份链 |
-| `prop` | 局部/稳定/静态属性作用域、动画、属性组合子 |
+| `prop` | 局部/稳定/根会话/进程属性作用域、动画、属性组合子 |
 | `component` | `DslComponent` 契约、对齐适配、事件契约、焦点导航 |
 | `container` | `DslRoot`、`DslScreen`、`DslDataStore`、`DslChild`、`DslScope` |
 | `dsl` | `DslFunction`、DSL 辅助函数与属性快捷方式 |
@@ -100,7 +102,7 @@ nav_order: 7
 | `config` | 配置文件的读写工具，框架自身的配置也走这里 |
 | `entry` | 加载器入口接口与入口发现 |
 | `widget` | 高层包装控件（`Presets` 便捷函数、`Editors` 属性编辑控件、`Colors` 颜色编辑控件）：只用公开 API 写成，与 `dsl` 一样对用户暴露 |
-| `test` | 内置演示页与调试叠层 |
+| `test`（`src/demo`） | 可选演示产物中的页面与调试叠层 |
 
 ## 后端
 核心库只定义后端要满足的契约，具体平台实现不在这个仓库里。[后端接口](backend)讲这份契约本身与它的不变量；[Fabric 后端实现](backend-fabric)讲官方后端是怎么满足它的——包括为什么要动 Mixin、为什么需要访问扩大器、以及渲染状态模型带来的约束。

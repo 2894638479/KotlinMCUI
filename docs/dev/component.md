@@ -13,9 +13,9 @@ parent: Dev
 | `DslComponentMetadata` | 元数据与无障碍 | `modifier`、`transform`、`instance`、`focusable`、`tooltip`、`narration`、`narratable`、`highlightable`、`preeditArea`、`selfRenderPreedit` |
 | `DslComponentAlign` | 测量与对齐适配 | `rect`、`contentMinWidth/Height`、`alignableHorizontal/Vertical` |
 | `DslComponentNavigator` | 焦点导航 | `viewHorizontal`、`viewVertical`、`viewSequential` |
-| `DslComponentEvent` | 输入事件 | `render`、`keyDown/Up`、`mouseDown/Up/Move`、`mouseUpTo`、`pointerCancel`、`mouseScroll*`、`charTyped`、`dropFiles`、`testHit` |
+| `DslComponentEvent` | 输入事件 | `render`、`keyDown/Up`、`mouseDown/Up/Move`、`pointerCancel`、`mouseScroll*`、`charTyped`、`dropFiles`、`testHit` |
 | `DslComponentGlobalEvent` | 全局状态变更 | `globalFocusChanged`、`globalHoverChanged`、`globalPreedit` |
-| `DslComponent` | 之上全部 + `build` / `layoutHorizontal` / `layoutVertical` | |
+| `DslComponent` | 之上全部 + 构建、布局、定向释放 | `build`、`layoutHorizontal/Vertical`、`mouseUpTo` |
 
 `DslComponent` 同时继承 `DslIdContext` 与 `DslScaleContext`，所以任何组件天然知道自己是谁、自己的缩放是多少。
 

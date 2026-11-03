@@ -61,7 +61,7 @@ val session get() = dataStore.sessionLifeScope
 context(ctx: DslDataStoreContext)
 val static get() = dataStore.staticLifeScope
 
-/** Local property scope — cleared every frame if not accessed. */
+/** Local property scope — entries unvisited in a successful frame are cleared at its end. */
 context(ctx: DslDataStoreContext)
 val local get() = dataStore.localLifeScope
 
