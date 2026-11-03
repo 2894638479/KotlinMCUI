@@ -6,9 +6,13 @@ import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.context.DslScaleContext
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.identity.DslId
+import io.github.u2894638479.kotlinmcui.prop.PropertyFrameClock
 import io.github.u2894638479.kotlinmcui.prop.PropertyLifeScope
 import io.github.u2894638479.kotlinmcui.prop.PropertyLifeScope.TimedProperty
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -55,6 +59,18 @@ class DslDataStore(
 
     var frameBeginNano = 0L
         private set
+
+    /** Per-screen frame time for `local`/`stable` animations; `session` uses the root's clock. */
+    internal val propertyClock = PropertyFrameClock()
+
+    /**
+     * The screen's place in the root -> screen -> entry job hierarchy.
+     *
+     * `local` entry scopes and the `stable` shared scope are its children, so closing this screen
+     * cancels even a `local` initializer that has not published its entry yet. The screen job itself
+     * is a child of the root's session job, so a root close still reaches all of them.
+     */
+    internal val screenJob: Job = SupervisorJob(root.sessionScope.coroutineContext[Job])
 
     var frameIndex = ULong.MAX_VALUE
         private set
@@ -137,6 +153,9 @@ class DslDataStore(
      */
     fun frame(action:(() -> Unit) -> Unit) {
         frameBeginNano = System.nanoTime()
+        propertyClock.frameBeginNano = frameBeginNano
+        // Session animations share the root timestamp; screen metrics keep their own start time.
+        root.propertyClock.beginScreenFrame()
         frameIndex++
         var buildFinished = false
         var primary: Throwable? = null
@@ -180,6 +199,9 @@ class DslDataStore(
         val failures = CleanupFailures()
         failures.run { stableLifeScope.clear() }
         failures.run { localLifeScope.clear() }
+        // Clear first so user cleanup runs while its scope is still usable, then cancel the boundary.
+        // This reaches jobs whose entries were never published (an initializer still running).
+        failures.run { screenJob.cancel() }
         failures.throwIfAny()
     }
 

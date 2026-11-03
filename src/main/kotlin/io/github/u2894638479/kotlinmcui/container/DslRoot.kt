@@ -12,6 +12,7 @@ import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.math.ColorArray
 import io.github.u2894638479.kotlinmcui.math.MeasureArray
 import io.github.u2894638479.kotlinmcui.math.rect.MutRect
+import io.github.u2894638479.kotlinmcui.prop.PropertyFrameClock
 import io.github.u2894638479.kotlinmcui.prop.PropertyLifeScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -113,6 +114,15 @@ class DslRoot(
      */
     val rect: MutRect = MutRect()
 
+    /**
+     * Frame time for root-lifetime properties, shared by every screen on this root.
+     *
+     * A `session` animation belongs to the root, so it must advance when another screen renders after
+     * the screen that created it is gone. A screen's own frame time would keep the animation frozen on
+     * the first screen, which is exactly the lifetime leak this clock avoids.
+     */
+    internal val propertyClock = PropertyFrameClock()
+
     private var outputScale = Double.NaN
     private var rendering = false
 
@@ -139,9 +149,12 @@ class DslRoot(
         check(!rendering) { "this root is already rendering a frame" }
         scale
         rendering = true
+        // One timestamp for the whole root frame: every screen mounted here reads the same instant.
+        propertyClock.beginRootFrame()
         try {
             block()
         } finally {
+            propertyClock.endRootFrame()
             rendering = false
         }
     }

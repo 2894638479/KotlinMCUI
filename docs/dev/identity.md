@@ -86,20 +86,31 @@ Column {
 
 **不变量：条目的 `scope` 非空 ⇔ 该条目拥有这个 scope。** 条目只在一种死法下拥有 scope——逐条死；一起死的条目自身不持有 scope，scope 由整条生命周期持有。
 
-- **`local`：条目逐个死。** 未被读到的条目在帧末单独清理，所以每个属性**持有自己的**带 `SupervisorJob` 的 scope（兄弟协程互不连坐），条目被清时 cancel 它自己的。
-- **`stable` / `session` / `static`：条目一起死。** 条目没有单独清理的路径，整个生命周期释放时统一 cancel 一次。scope 由生命周期持有：`stable`/`static` 懒创建（屏关闭 / 永不释放），`session` 直接用根已有的 `sessionScope`（根关闭时取消）。因此单独替换一个 `cached` 条目只会 `onClear` 该条目（共享表里是 no-op），不会 cancel 共享 scope，也就不会连坐兄弟条目。
+- **`local`：条目逐个死。** 未被读到的条目在帧末单独清理，所以每个属性**持有自己的** `SupervisorJob`（兄弟协程互不连坐），条目被清时 cancel 它自己的。该 Job 的父级是声明它的 Screen 的 Job，Screen Job 又是 Root 会话 Job 的子级。
+- **`stable`：整屏一起死。** 条目共享一个由 Screen 持有的 scope，Screen 关闭时统一 cancel，所以单独替换一个 `cached` 条目不会连坐兄弟。
+- **`session` / `static`：按根或进程释放。** `session` 直接用根已有的 `sessionScope`（根关闭时取消）；`static` 使用一个显式的进程 scope，父级和调度器都不来自任何 Root 或 Screen，因此不会绑定第一个创建者。单独清理一个共享条目不会 cancel 整个生命周期 scope。
+
+Screen 关闭时先清条目再 cancel 它的 Job；这个取消同样会到达**尚未发布**的 `local` 初始化协程，即使它的条目还没进入 map。初始化失败只取消本次新建、尚未发布的 `local`/`stable` scope，不会取消已发布的兄弟；用户的普通副作用不承诺回滚。
 
 ```kotlin
 val ticker = local { launch { while(true) { tick(); delay(16) } } }   // 随这一帧的声明存活
 ```
 
-`local { launch { … } }` 只在这个属性被读到的帧里活着；`stable { … }` 活到屏关闭；`session`/`static` 同理按各自的边界。独立访问器 `local.coroutineScope` / `stable.coroutineScope` 也是普通条目：`local` 的条目持有自己的 scope、帧末不再被读到就随条目取消；`stable`/`session`/`static` 的条目只负责"被读取才存活"的帧戳，返回的是所属生命周期的那个 scope（`session` 是根的），条目被清不影响它。
+`local { launch { … } }` 只在这个属性被读到的帧里活着；`stable { … }` 活到屏关闭；`session`/`static` 同理按各自的边界。独立访问器 `local.coroutineScope` / `stable.coroutineScope` 也是普通条目：`local` 的条目持有自己的 scope、帧末不再被读到就随条目取消；`stable` 的条目只负责"被读取才存活"的帧戳，返回的是该屏共享的 scope。`session`/`static` 的访问器不是条目，直接返回 Root/进程已有的 scope：共享map不会因为某个Screen或Root取过scope而增加一个身份键，关闭后仍按各自所有者判断可用性（Root关闭后该Root的session访问器失败，static的进程scope与页面无关但仍拒绝已关闭界面的声明路径）。
 
-**需要"不随属性死"的协程，请显式用更大的作用域**（根的、进程的），不要依赖默认作用域——协程的归属由你选的域决定，而不是默默活着。声明式属性里的协程本来就在该根的渲染线程上，不需要 `post`。
+**需要“不随属性死”的协程，请显式用更大的作用域**（根的、进程的）。`local`/`stable`/`session` 默认在根的会话线程执行；`static` 使用 `Dispatchers.Default`，操作 UI 时必须投递回所属 Root。
 
 `static` 的映射挂在 `DslDataStore` 伴生对象上，是全进程唯一的一份，且键不含身份前缀——这正是"不同 mod 用相同 id 会互相命中"的来源，被有意用于跨 mod 通信。
 
 `session` 的映射则挂在**根**上（`DslRoot` 持有），一个根一份，屏创建时就绑定到它所在的那个根——所以后端必须用属于该根的 Screen 工厂建屏。两份映射都是并发容器：一个进程可以有多根在不同线程渲染。
+
+共享槽的创建和替换是一个按 key 的协议，而不是"先 get 再 init 再 put"：同名并发调用只有一个初始化块运行，所有调用者拿到同一个槽；初始化抛异常不会留下占位，下一次访问可重试；`cached` 的替换初始化失败时旧槽仍在 map 中且未被清理；初始化块递归访问同名 key 会得到明确的递归错误。递归guard按线程和**存储map身份**记录：同一共享map的另一个Scope视图访问同名key同样算递归，不同Root的map用相同key则互不冲突。guard只在初始化期间存在，随最后一个初始化从ThreadLocal移除。`local`/`stable` 仍是每屏单线程路径，不为此加全局锁。
+
+共享槽以写入共享map为提交点。初始化块返回时的复查发生在提交前，提交后 `static` 归进程、`session` 归Root：创建者的Screen（对`static`也包括Root）关闭不会回滚一个已发布且可能已被其他调用者取得的槽；只有`session`的实际所有者Root关闭仍会移除并丢弃刚发布的槽，避免关闭竞态把工作留在已关闭Root的表中。
+
+单个属性值的引用读写有跨线程可见性；这不把任意用户对象变成线程安全。共享槽里放可变对象时，跨线程的复合修改仍需用户同步；也不承诺跨多个 key 或跨 IO 的原子操作。`static`/`session`动画器的多字段状态由该动画器自己的锁保持一致，`local`/`stable`动画不使用该锁。
+
+Screen 或 Root 关闭后，从保留的 `PropertyLifeScope` 再做 `property`、`cached`（包括缓存命中的快速路径）、`coroutineScope` 或 `dispose` 都会在分配/改表前失败。初始化块内关闭所属界面时，初始化返回后会重新检查，未发布的资源被丢弃。
 
 ### 条目的形态
 属性的最小单位是一个带帧戳的可读写值，外加一个清理钩子。之上衍生出几种：
@@ -114,8 +125,15 @@ val ticker = local { launch { while(true) { tick(); delay(16) } } }   // 随这�
 ## 动画
 动画值实现为一种特殊的属性，其读值不是直接返回存储值，而是**根据帧起始时间在一段区间内插值**。
 
-- 读值用**帧起始时间**而不是当前时刻，保证同一帧内多次读取结果一致；
-- 同一帧内首次读值后记忆结果，后续读取直接命中，避免重复插值；
+动画器只保存一个内部时钟，不持有创建它的 `PropertyLifeScope`、Screen 或调度器：
+
+- `local`/`stable`用所属 Screen 的帧起始时间；
+- `session`用所属 Root 的时钟：一个真实 Root 帧开始时取一次时间，该帧内的多个 Screen 复用同一时刻；没有 Root 帧包裹的直接 Screen 帧（例如离线渲染/测试）才自行推进它；
+- `static`用进程单调时钟，与任何 Root 或 Screen 无关。
+
+因此 `session` 动画在创建它的 Screen 关闭后仍会随同一 Root 的新 Screen 推进，`static` 动画跨 Root 仍然有效。共享动画器的开始值、目标、时间和帧内记忆是一组状态，由一个per-animator锁串行化；`local`/`stable`动画仍是单屏无锁路径。这只保护框架自己的动画字段，不保护用户 `Interpolatable` 对象的内部可变状态。
+
+- `local`/`stable`/`session` 读值用**帧起始时间**，同一帧内记忆结果；`static` 使用当前进程单调时间，不承诺帧内恒定；
 - 赋值时先把"当前插值结果"记为起点，再设定终点与起始时间，因此**中途改变目标会从当前位置平滑续接**，不会跳变；
 - 目标值与当前目标相同则直接返回，避免重复触发。
 
@@ -131,9 +149,9 @@ val ticker = local { launch { while(true) { tick(); delay(16) } } }   // 随这�
 同一帧内改变目标之后再次读取，拿到的是**新区间的起点**（即改变前的值），而不是改目标之前缓存的结果——写入会使帧内记忆失效。时长为零时直接返回目标值，不进入插值，因此不会出现 `0 / 0`。
 
 ## 协程
-每个属性都属于一个受管理的协程作用域，作用域在属性初始化块执行前就绪。默认调度器是后端的主线程调度器，因此 `launch` 出来的代码回到渲染线程执行。
+每个属性都属于一个受管理的协程作用域，初始化块执行前作用域已就绪。`local`/`stable`/`session` 使用根的会话调度器；`static` 使用 `Dispatchers.Default`。
 
-作用域是**懒创建**的：第一次有属性需要时才建立。`local` 每个属性各自新建并持有；`stable`/`static` 每条生命周期懒创建一个并持有；`session` 直接使用根已有的 `sessionScope`。规则见上一节。
+作用域按属性边界建立：`local` 每个属性各自新建并持有；`stable` 每个 Screen 懒创建一个共享 scope；`session` 直接使用根已有的 `sessionScope`；`static` 使用进程内唯一的 scope，不绑定任何界面。`local`/`stable` 的 scope 都挂在 Screen Job 下，Screen 或 Root 关闭都能到达未发布的初始化协程。规则见上一节。
 
 这带来一条容易踩的规则：
 
@@ -149,7 +167,7 @@ Button {}.clickable { local.coroutineScope.launch { /* 下一帧就被销毁 */ 
 
 事件装饰器提供的回调本身就带 `CoroutineScope` 接收者，并用同样机制维持作用域，所以最常见的情况（在 `clickable` 里 `launch`）是安全的。
 
-`launch` 的代码运行在渲染线程上。耗时工作必须显式切到 IO 调度器，把结果写回属性，由渲染线程消费——属性值本身的跨线程读写是允许的，因为映射的读写已经在该属性自己的初始化块中完成。
+`launch` 的代码默认运行在渲染线程上（`static` 使用独立的进程调度器）。耗时工作必须显式切到 IO 调度器，把结果写回属性，由渲染线程消费。槽的发布是安全的，但共享槽里的可变对象不会因此自动获得线程安全，复合读写仍需用户同步。
 
 ## 属性组合子
 `StableRO` / `StableRW` 是最小接口（读 / 读写），并通过 `getValue` / `setValue` 运算符支持委托语法。注意这套运算符是对**属性值**定义的扩展，因此

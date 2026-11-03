@@ -16,3 +16,18 @@ parent: Basic
 
 默认在渲染线程执行。如果需要做耗时计算、IO读写，需要手动指定在`Dispatchers.IO`。
 
+## 属性自带的作用域
+`local`/`stable`/`session`/`static`属性也可以直接`launch`。这些作用域按属性边界释放：
+
+- `local`每个条目一个scope，条目在成功帧末未被读到就取消它自己的；
+- `stable`每个Screen一个共享scope，Screen关闭时取消；
+- `session`使用所属Root的`sessionScope`，Root关闭时取消；
+- `static`使用进程级scope，不随任何Root或Screen关闭。
+
+`local`/`stable`/`session` 使用根的会话调度器，`static` 使用 `Dispatchers.Default`。进程作用域里的工作若要操作 UI，需要通过对应的 `root.post` 回到会话线程。
+
+`local`/`stable`的scope是Screen Job的子级，`session`是Root Job的子级，而Screen Job又是Root Job的子级。所以关闭Screen或Root时，即使某个初始化块还没把属性发布出来，它启动的协程也会被取消。界面关闭后，保留的作用域对象不能再声明新属性或取协程scope。
+
+`local`/`stable`的`coroutineScope`是各自声明的条目，随帧或屏释放；`session`/`static`的`coroutineScope`直接返回Root或进程持有的那个scope，**不会**为每个调用它的Screen在共享map里建立条目。所以多个Screen取同一Root/进程的scope拿到的是同一个对象，也不会增加共享槽。
+
+作用域只保证生命周期，不会让共享属性里的任意可变对象自动线程安全。单个值的引用读写跨线程可见；复合读写仍需自行同步。`static`/`session`动画器内部的多字段状态由该动画器自己的锁保持一致，不引入全局锁。

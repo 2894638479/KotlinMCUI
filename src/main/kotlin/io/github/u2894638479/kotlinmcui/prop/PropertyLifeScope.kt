@@ -14,11 +14,62 @@ import io.github.u2894638479.kotlinmcui.math.animate.interpolate
 import io.github.u2894638479.kotlinmcui.math.animate.toInterpolatable
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+
+/**
+ * A source of frame or process time for animation values.
+ *
+ * A shared animation must not capture the screen that first created it. It therefore captures this
+ * small clock instead: `local`/`stable` use their screen's clock, `session` the root's, and `static`
+ * the process monotonic clock.
+ */
+internal fun interface PropertyClock {
+    fun nowNano(): Long
+}
+
+internal class PropertyFrameClock : PropertyClock {
+    @Volatile
+    var frameBeginNano: Long = 0L
+        internal set
+
+    /**
+     * Non-zero only while the owning root's real render frame is running.
+     *
+     * A root frame drives several screens; they must all read the one timestamp taken at the root
+     * frame's start instead of each screen starting a new frame time. Direct screen frames outside a
+     * root frame still advance the clock, which keeps headless/test rendering meaningful.
+     */
+    private var rootFrames = 0
+
+    internal fun beginRootFrame() {
+        frameBeginNano = System.nanoTime()
+        rootFrames++
+    }
+
+    internal fun endRootFrame() {
+        rootFrames--
+    }
+
+    /** Start one screen frame, reusing the root frame's time when this screen is inside one. */
+    internal fun beginScreenFrame(): Long {
+        if(rootFrames == 0) frameBeginNano = System.nanoTime()
+        return frameBeginNano
+    }
+
+    override fun nowNano() = frameBeginNano
+}
+
+/** Process time is independent of any root or frame; a static animation may advance with no UI at all. */
+private object ProcessPropertyClock : PropertyClock {
+    override fun nowNano() = System.nanoTime()
+}
 
 class PropertyLifeScope internal constructor(
     internal val dataStore: DslDataStore,
@@ -40,6 +91,28 @@ class PropertyLifeScope internal constructor(
      */
     internal val scopePerEntry: Boolean = false,
 ) {
+    companion object {
+        /**
+         * One process scope for `static` entries. It deliberately has no parent root and no UI
+         * dispatcher: process state must not inherit the lifetime or thread of the first screen that
+         * happened to create it.
+         */
+        private val processScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        /**
+         * The initializer currently running on this thread, per storage map.
+         *
+         * The guard is keyed by **map identity plus key**, not by the view: `session`/`static` views
+         * share one map, so a recursive access through another view is the same slot and must be
+         * rejected; two roots (or the process vs. a root) have different maps, so the same bare key
+         * there is independent and must not conflict. The entry exists only while the initializer
+         * runs and the whole ThreadLocal is removed with its last entry, so it cannot pin a screen or
+         * a map to a worker thread.
+         */
+        private class Initialization(val owner: Any, val key: DslId)
+        private val initializing = ThreadLocal.withInitial { mutableListOf<Initialization>() }
+    }
+
     internal val size get() = map.size
 
     private val declaredSites = Object2ObjectOpenHashMap<Any, Any>()
@@ -65,7 +138,16 @@ class PropertyLifeScope internal constructor(
     /** One recorded reuse: the key and the two declaration sites that claimed it. */
     internal data class ReusedKey(val key: DslId, val firstSite: Any, val laterSite: Any)
 
-    internal open class TimedProperty<T>(private var _value:T, var frameStamp: ULong = 0uL) : StableRW<T> {
+    internal open class TimedProperty<T>(
+        /**
+         * A single reference read/write is visible across roots and threads.
+         *
+         * This makes publishing and replacing the value safe; it does not make a mutable value's
+         * compound updates atomic. Those remain the user's responsibility.
+         */
+        @Volatile private var _value:T,
+        var frameStamp: ULong = 0uL,
+    ) : StableRW<T> {
         /**
          * The scope this entry's initialiser started its coroutines in, or `null` when it owns none.
          *
@@ -77,11 +159,31 @@ class PropertyLifeScope internal constructor(
          */
         internal var scope: CoroutineScope? = null
 
+        private val released = AtomicBoolean(false)
+
         override fun getValue() = _value
         override fun setValue(value: T) { this._value = value }
 
-        /** Release this entry: cancel the scope it owns, if any. A shared scope is not its to cancel. */
-        open fun onClear() { scope?.cancel(); scope = null }
+        /**
+         * Release this entry exactly once. A close that races a cached replacement therefore cannot run
+         * the same cleanup callback twice; later calls are no-ops.
+         */
+        fun onClear() {
+            if(!released.compareAndSet(false,true)) return
+            release()
+        }
+
+        protected open fun release() { scope?.cancel(); scope = null }
+
+        /**
+         * Discard an entry that was created but never published (its initialiser failed, or its owner
+         * closed while it ran). The entry's own coroutines are cancelled, but the user cleanup hook is
+         * not run: this is not a committed declaration.
+         */
+        internal fun discardUnpublished() {
+            if(!released.compareAndSet(false,true)) return
+            scope?.cancel(); scope = null
+        }
     }
 
     /**
@@ -142,10 +244,13 @@ class PropertyLifeScope internal constructor(
     @Suppress("UNCHECKED_CAST")
     private fun <T> TimedProperty<*>.stable(): StableRW<T> = this as StableRW<T>
 
-    private inner class Animator<T: Interpolatable<T>> (
+    private class Animator<T: Interpolatable<T>> (
         beginValue: T,
         private val durationNano: Long,
         private val interpolator: Interpolator,
+        private val clock: PropertyClock,
+        /** Shared animators are read/written by several roots; local/stable stay on one screen. */
+        private val shared: Boolean,
     ): StableRW<T> {
         var beginValue = beginValue
             private set
@@ -156,8 +261,18 @@ class PropertyLifeScope internal constructor(
         private var lastResult = beginValue
         private var lastResultNano = 0L
 
-        fun setWithTime(value:T,timeNano: Long) {
-            if(targetValue == value) return
+        /**
+         * Run one coherent operation over the animator's several mutable fields.
+         *
+         * A `static`/`session` animator is process/root state that another screen may touch while
+         * this one reads. Locking that one animator keeps its fields consistent without serialising
+         * local/stable animation or every root. This is not a lock over user values.
+         */
+        private inline fun <R> coherent(block: () -> R): R =
+            if(shared) synchronized(this, block) else block()
+
+        fun setWithTime(value:T,timeNano: Long) = coherent {
+            if(targetValue == value) return@coherent
             // Read the current (possibly interpolated) value first, then drop the
             // frame memo: a later read in the same frame must see the new segment,
             // not the result that was cached before the target changed.
@@ -167,10 +282,10 @@ class PropertyLifeScope internal constructor(
             lastResultNano = Long.MIN_VALUE
         }
 
-        override fun getValue():T {
-            val frameTimeNano = dataStore.frameBeginNano
-            if(frameTimeNano == lastResultNano) return lastResult
-            return when {
+        override fun getValue():T = coherent {
+            val frameTimeNano = clock.nowNano()
+            if(frameTimeNano == lastResultNano) return@coherent lastResult
+            when {
                 // A zero-length animation must land on its target immediately;
                 // interpolating would divide by zero and yield NaN.
                 durationNano <= 0L -> targetValue
@@ -182,7 +297,7 @@ class PropertyLifeScope internal constructor(
                 lastResultNano = frameTimeNano
             }
         }
-        override fun setValue(value: T) = setWithTime(value, dataStore.frameBeginNano)
+        override fun setValue(value: T) = setWithTime(value, clock.nowNano())
     }
 
     private class CachedProperty<K,V>(val key: K,value:V,frameStamp: ULong = 0uL): TimedProperty<V>(value,frameStamp)
@@ -198,42 +313,221 @@ class PropertyLifeScope internal constructor(
         return this
     }
 
+    /** One freshly created entry plus the only cleanup it needs if it cannot be published. */
+    private class ScopedEntry<T : TimedProperty<*>>(
+        val entry: T,
+        private val onDiscard: () -> Unit,
+    ) {
+        fun discard() = onDiscard()
+    }
+
+    /** The scope claim of one entry, kept only while its initialiser runs or until it is published. */
+    private class EntryScope(
+        val scope: CoroutineScope,
+        val owned: Boolean,
+        val freshShared: Boolean,
+    ) {
+        fun discard(owner: PropertyLifeScope) {
+            if(owned) {
+                // A local entry's scope belongs to that entry alone, so an unpublished one is always
+                // cancelled; published siblings have their own scopes.
+                scope.cancel()
+            } else if(freshShared && owner.sharedScope === scope) {
+                // A failed first stable initialiser may have published a nested sibling into this
+                // fresh scope. Only cancel when the table is still empty; otherwise the scope keeps
+                // serving those siblings and is released with the screen.
+                if(owner.map.isEmpty()) {
+                    owner.sharedScope = null
+                    scope.cancel()
+                }
+            }
+        }
+    }
+
     /**
-     * The one place an entry is inserted; it also stamps it, so a brand-new entry is alive immediately.
+     * Reject a same-key access from inside that key's own initializer before touching the shared map.
      *
-     * Four copies of "create it, then stamp it" is what let [dispose] lose its stamp: its entry looked
-     * stale on the very next frame and a live screen had its cleanup run.
+     * The check is per storage map and thread, so it also covers a second view over the same shared
+     * map; two maps that happen to use the same bare key are independent.
+     * Detecting it here keeps the error explicit and keyed; `ConcurrentHashMap` would instead report its
+     * own recursive-update failure (or wait) before the protocol below could explain the mistake.
      */
-    private fun <T : TimedProperty<*>> entry(identity: DslId, create: () -> T): T {
-        if(isSession) dataStore.root.checkOpen("creating a session property")
-        @Suppress("UNCHECKED_CAST")
-        val stored = (map[identity] ?: create().also { map[identity] = it }) as T
-        return stored.refreshed()
+    private fun rejectRecursive(identity: DslId) {
+        val owner = map
+        if(initializing.get().any { it.owner === owner && it.key == identity }) {
+            error("recursive initialization of property '$identity': its initializer accessed the same key again")
+        }
+    }
+
+    /** Claim the map/key pair only for the duration of one initializer. */
+    private fun enterInitialization(identity: DslId) {
+        rejectRecursive(identity)
+        initializing.get().add(Initialization(map, identity))
+    }
+
+    /** Remove exactly this initializer's claim; drop the ThreadLocal together with its last entry. */
+    private fun exitInitialization(identity: DslId) {
+        val stack = initializing.get()
+        val last = stack.lastOrNull()
+        if(last != null && last.owner === map && last.key == identity) {
+            stack.removeAt(stack.lastIndex)
+        } else {
+            stack.removeAll { it.owner === map && it.key == identity }
+        }
+        if(stack.isEmpty()) initializing.remove()
+    }
+
+    /**
+     * The root-wide clock for `session` animations. It belongs to the root, not to any screen.
+     */
+    private val rootClock get() = dataStore.root.propertyClock
+
+    private fun animationClock(): PropertyClock = when {
+        isStatic -> ProcessPropertyClock
+        isSession -> rootClock
+        else -> dataStore.propertyClock
+    }
+
+    private fun checkAvailable(what: String) {
+        dataStore.root.checkOpen(what)
+        dataStore.dslScreen.checkOpen(what)
     }
 
     /**
      * The scope one entry of this life cycle should launch in.
      *
-     * Which one follows the entries' death mode, never the life scope's name: entries cleared one by
-     * one (`local`) get a fresh scope each, which the entry owns ([TimedProperty.scope]); entries
-     * released as a whole launch in the one scope their life cycle holds - the root's own for
-     * `session`, whose lifetime is exactly the root's, and a lazily created one for `stable`/`static`,
-     * which [clear] cancels (`static` is never cleared, so its scope simply lives for the process).
+     * `local` entries own a fresh scope, `session` uses the root's, `static` the one process scope, and
+     * `stable` a lazily created scope held by the screen. Entry scopes are children of the screen's job,
+     * which is itself a child of the root's session job: closing either boundary reaches them, while
+     * `local` entries still cancel independently of their siblings.
      */
-    private fun scopeForEntry(dispatcher: CoroutineDispatcher): CoroutineScope =
-        if(scopePerEntry) CoroutineScope(SupervisorJob() + dispatcher)
-        else if(isSession) dataStore.root.sessionScope
-        else sharedScope ?: CoroutineScope(SupervisorJob() + dispatcher).also { sharedScope = it }
+    private fun claimScope(dispatcher: CoroutineDispatcher): EntryScope = when {
+        scopePerEntry -> {
+            val fresh = CoroutineScope(SupervisorJob(dataStore.screenJob) + dispatcher)
+            EntryScope(fresh, owned = true, freshShared = false)
+        }
+        isSession -> EntryScope(dataStore.root.sessionScope, owned = false, freshShared = false)
+        isStatic -> EntryScope(processScope, owned = false, freshShared = false)
+        else -> {
+            val existing = sharedScope
+            if(existing != null) EntryScope(existing, owned = false, freshShared = false)
+            else {
+                val fresh = CoroutineScope(SupervisorJob(dataStore.screenJob) + dispatcher)
+                sharedScope = fresh
+                EntryScope(fresh, owned = false, freshShared = true)
+            }
+        }
+    }
+
+    private fun <T : TimedProperty<*>> scoped(
+        dispatcher: CoroutineDispatcher = dataStore.root.rootUtils.sessionDispatcher,
+        make: (CoroutineScope) -> T,
+    ): ScopedEntry<T> {
+        val claim = claimScope(dispatcher)
+        try {
+            val entry = make(claim.scope)
+            if(claim.owned) entry.scope = claim.scope
+            return ScopedEntry(entry) {
+                entry.discardUnpublished()
+                claim.discard(this)
+            }
+        } catch(failure: Throwable) {
+            claim.discard(this)
+            throw failure
+        }
+    }
+
+    private fun <T : TimedProperty<*>> unscoped(entry: T): ScopedEntry<T> =
+        ScopedEntry(entry) { entry.discardUnpublished() }
 
     /**
-     * Give the entry the scope it owns, so [TimedProperty.onClear] cancels it.
-     *
-     * Only a per-entry life cycle lets an entry own a scope; an entry of a together-released one runs
-     * in the life cycle's scope, which is not the entry's to cancel, so its `scope` stays `null`.
+     * Run one initializer, rejecting reentrant access to the same key and rechecking the owner after it
+     * returns. A close during the initializer therefore cannot publish the entry.
      */
-    private fun <T : TimedProperty<*>> T.owning(owned: CoroutineScope): T = apply {
-        if(scopePerEntry) scope = owned
+    private fun <T : TimedProperty<*>> createChecked(identity: DslId, what: String, create: () -> ScopedEntry<T>): ScopedEntry<T> {
+        enterInitialization(identity)
+        try {
+            checkAvailable(what)
+            val created = create()
+            try {
+                checkAvailable(what)
+            } catch(failure: Throwable) {
+                created.discard()
+                throw failure
+            }
+            return created
+        } finally {
+            exitInitialization(identity)
+        }
     }
+
+    /**
+     * Commit point of a shared slot: the insertion into its concurrent map.
+     *
+     * Before that point the creator is still provisional and a closed screen/root discards the work.
+     * After it, `static` belongs to the process and `session` to the root; another caller may already
+     * hold that exact slot. A creator screen (or, for `static`, its root) closing must therefore not
+     * remove it. Only the session root, the actual owner, still invalidates a just-published slot;
+     * that path removes and discards it so a close racing the publication cannot leave a slot in a
+     * closed root's map.
+     */
+    private fun checkCommittedOwner(what: String) {
+        if(isSession) dataStore.root.checkOpen(what)
+    }
+
+    /**
+     * Insert a new entry, or return the existing slot.
+     *
+     * Shared scopes (`session`, `static`) use the concurrent map's per-key compute, so concurrent
+     * callers run exactly one initializer and all receive that stored slot. A failed initializer leaves
+     * no mapping (retryable). Local/stable are screen-confined and keep an unsynchronized fast path;
+     * they still reject same-key recursion and recheck their owner after the initializer.
+     */
+    private fun <T : TimedProperty<*>> entry(identity: DslId, what: String, create: () -> ScopedEntry<T>): T {
+        rejectRecursive(identity)
+        checkAvailable(what)
+        if(isStatic || isSession) {
+            val shared = sharedMap()
+            var created: ScopedEntry<T>? = null
+            val stored = shared.computeIfAbsent(identity) {
+                createChecked(identity, what, create).also { fresh ->
+                    created = fresh
+                    fresh.entry.frameStamp = dataStore.frameIndex
+                }.entry
+            }
+            try {
+                checkCommittedOwner(what)
+            } catch(failure: Throwable) {
+                created?.let { fresh ->
+                    shared.remove(identity, fresh.entry)
+                    fresh.discard()
+                }
+                throw failure
+            }
+            @Suppress("UNCHECKED_CAST")
+            return (stored as T).refreshed()
+        }
+
+        val existing = map[identity]
+        if(existing != null) {
+            @Suppress("UNCHECKED_CAST")
+            return (existing as T).refreshed()
+        }
+        val created = createChecked(identity, what, create)
+        val raced = map[identity]
+        if(raced != null) {
+            created.discard()
+            @Suppress("UNCHECKED_CAST")
+            return (raced as T).refreshed()
+        }
+        map[identity] = created.entry
+        created.entry.frameStamp = dataStore.frameIndex
+        return created.entry
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun sharedMap(): ConcurrentHashMap<DslId, TimedProperty<*>> =
+        map as ConcurrentHashMap<DslId, TimedProperty<*>>
 
     internal fun clearOutdated() {
         val frameIndex = dataStore.frameIndex
@@ -281,16 +575,26 @@ class PropertyLifeScope internal constructor(
     private fun coroutineScope(
         identity:DslId,
         dispatcher: CoroutineDispatcher = dataStore.root.rootUtils.sessionDispatcher
-    ): CoroutineScope {
-        val property = entry(identity) {
-            val scope = scopeForEntry(dispatcher)
-            TimedProperty(scope).owning(scope)
+    ): CoroutineScope = when {
+        // These scopes already have an owner: the process or the root. Asking for the accessor must
+        // not address them through the declaring screen, or a shared map would accumulate one entry
+        // per screen/root that merely asked for the same scope.
+        isStatic -> {
+            checkAvailable("creating a coroutine scope")
+            processScope
         }
-        return property.value
+        isSession -> {
+            checkAvailable("creating a coroutine scope")
+            dataStore.root.sessionScope
+        }
+        else -> entry(identity, "creating a coroutine scope") {
+            scoped(dispatcher) { scope -> TimedProperty(scope) }
+        }.value
     }
 
     /**
-     * Returns a [CoroutineScope] for launching coroutines, dispatched on the render thread by default.
+     * Returns a [CoroutineScope] for launching coroutines. `static` uses [Dispatchers.Default]; other
+     * lifetimes use the root's session dispatcher.
      *
      * If the scope is not accessed every frame, it may be disposed depending on the lifecycle type.
      *
@@ -331,8 +635,8 @@ class PropertyLifeScope internal constructor(
      * Returns a reactive property with automatic lifecycle management.
      *
      * The declaration site is part of the storage key, so two call sites may pass the same [key] and
-     * still get separate slots. Only the `static` scope keys by the bare key - that is what makes it
-     * reachable across mods, and it is also why there the same key must always carry the same type.
+     * still get separate slots. `session` and `static` use bare keys, shared within their root or
+     * process respectively; one shared key must always carry the same type.
      *
      * **The coroutines an initialiser starts follow this property's death mode.** A `local` entry is
      * cleared on its own, so it owns the scope its initialiser ran in and clearing it cancels its
@@ -350,12 +654,13 @@ class PropertyLifeScope internal constructor(
     context(ctx: DslIdContext)
     fun <T> property(key:Any? = null, init:context(DslExecuteContext) CoroutineScope.() -> T): StableRW<T> {
         val identity = getKey(key, init::class)
-        return entry(identity) {
+        return entry(identity, "creating a property") {
             // Only a brand-new entry can carry new information about key reuse: the diagnostic is a
             // creation-time check, never a per-frame one.
             noteDeclaration(key, init::class)
-            val scope = scopeForEntry(dataStore.root.rootUtils.sessionDispatcher)
-            TimedProperty(context(DslExecuteContext(dataStore)) { scope.init() }).owning(scope)
+            scoped { scope ->
+                TimedProperty(context(DslExecuteContext(dataStore)) { scope.init() })
+            }
         }.stable()
     }
 
@@ -389,29 +694,80 @@ class PropertyLifeScope internal constructor(
      * cancelling them would cancel the siblings that share the scope.
      *
      * @param cacheKey The cache key — when this changes, the value is recomputed.
-     * @param id Storage location ID, appended to the current [identity]. Uses `init::class` if `null`.
+     * @param key Storage key; uses the declaration site when `null`.
      * @param init Called on first access and whenever [cacheKey] changes, to compute the cached value.
      */
     context(ctx: DslIdContext)
     fun <K,V> cached(cacheKey: K, key: Any? = null, init:context(DslExecuteContext) CoroutineScope.(K)->V) : StableRW<V> {
         val identity = getKey(key, init::class)
+        val what = "creating a cached property"
+        rejectRecursive(identity)
+        checkAvailable(what)
+
+        if(isStatic || isSession) {
+            val shared = sharedMap()
+            var fresh: ScopedEntry<CachedProperty<K, V>>? = null
+            var replaced: TimedProperty<*>? = null
+            val stored = shared.compute(identity) { _, previous ->
+                if(previous is CachedProperty<*,*> && previous.key == cacheKey) {
+                    previous
+                } else {
+                    // The old slot stays in the map while the replacement is computed, so a throwing
+                    // initializer leaves it reachable and its cleanup has not run.
+                    val created = createChecked(identity, what) {
+                        noteDeclaration(key, init::class)
+                        scoped { scope ->
+                            CachedProperty(cacheKey, context(DslExecuteContext(dataStore)) { scope.init(cacheKey) })
+                        }
+                    }
+                    fresh = created
+                    replaced = previous
+                    created.entry
+                }
+            }
+            try {
+                checkCommittedOwner(what)
+            } catch(failure: Throwable) {
+                fresh?.let { created ->
+                    shared.remove(identity, created.entry)
+                    created.discard()
+                }
+                try {
+                    replaced?.onClear()
+                } catch(cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                }
+                throw failure
+            }
+            // Clear the replaced entry only after the map has the new slot: outside the map's compute
+            // and outside any iteration, and exactly once even if a close raced the replacement.
+            replaced?.onClear()
+            @Suppress("UNCHECKED_CAST")
+            return (stored as CachedProperty<K, V>).refreshed().stable()
+        }
+
         val previous = map[identity]
         if(previous is CachedProperty<*,*> && previous.key == cacheKey) {
             @Suppress("UNCHECKED_CAST")
             return (previous as CachedProperty<K, V>).refreshed().stable()
         }
-        // A changed cache key replaces the entry, so let `entry` build a new one.
-        if(previous != null) map.remove(identity)
-        // Same rules as `property`: the entry runs in the life cycle's scope, owning it only where
-        // entries die one by one; reuse is diagnosed only on creation.
-        val fresh = entry(identity) {
+        val fresh = createChecked(identity, what) {
             noteDeclaration(key, init::class)
-            val scope = scopeForEntry(dataStore.root.rootUtils.sessionDispatcher)
-            CachedProperty(cacheKey, context(DslExecuteContext(dataStore)) { scope.init(cacheKey) })
-                .owning(scope)
+            scoped { scope ->
+                CachedProperty(cacheKey, context(DslExecuteContext(dataStore)) { scope.init(cacheKey) })
+            }
+        }
+        map[identity] = fresh.entry
+        fresh.entry.frameStamp = dataStore.frameIndex
+        try {
+            checkAvailable(what)
+        } catch(failure: Throwable) {
+            if(map[identity] === fresh.entry) map.remove(identity)
+            fresh.discard()
+            throw failure
         }
         previous?.onClear()
-        return fresh.stable()
+        return fresh.entry.refreshed().stable()
     }
 
     /**
@@ -430,8 +786,9 @@ class PropertyLifeScope internal constructor(
         init:context(DslExecuteContext)() -> T
     ) : StableRW<T> {
         val id = key ?: init::class
+        val clock = animationClock()
         val animator by property(id) {
-            Animator(init(), duration.inWholeNanoseconds, interpolator)
+            Animator(init(), duration.inWholeNanoseconds, interpolator, clock, isStatic || isSession)
         }
         return animator
     }
@@ -472,8 +829,9 @@ class PropertyLifeScope internal constructor(
     ) : StableRO<T> {
         val id = key ?: value::class
         val value = context(DslExecuteContext(dataStore), value)
+        val clock = animationClock()
         val animator by property(id) {
-            Animator(init ?: value, duration.inWholeNanoseconds, interpolator)
+            Animator(init ?: value, duration.inWholeNanoseconds, interpolator, clock, isStatic || isSession)
         }
         return animator.also { it.value = value }
     }
@@ -497,10 +855,10 @@ class PropertyLifeScope internal constructor(
     context(ctx: DslIdContext)
     fun dispose(key:Any? = null, action: () -> Unit) {
         val identity = getKey(key, action::class)
-        entry(identity) {
-            object : TimedProperty<Unit>(Unit) {
-                override fun onClear() { action() }
-            }
+        entry(identity, "creating a dispose entry") {
+            unscoped(object : TimedProperty<Unit>(Unit) {
+                override fun release() { action() }
+            })
         }
     }
 }
