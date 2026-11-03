@@ -67,11 +67,22 @@ com.example.WindowEntry   client,standalone
 自建加载器同时支持两种写法：公开无参构造器可直接构造，否则取 `INSTANCE` 静态字段——后者才是 Kotlin `object` 的常规路径，不当作"回退"来告警。构造器存在但**抛异常**时也不会被 `INSTANCE` 悄悄顶替：那会把失败藏在一个没人要的第二个实例后面，正确做法是让这一个入口出局并带上异常打日志。
 
 ### 框架自带的示例入口
-核心 jar 自己的注册表声明了两条示例入口（`TestEntry$TestPage` 与 `TestEntry$DebugOverlay`，环境为 `client,server,standalone`），因此它们**在生产构建里同样会被加载**。
+示例入口不在核心 jar 里。它们位于 `src/demo`，由独立的 `demoJar` 发布；注册表也随之放在 `src/demo/resources/META-INF/kotlinmcui/entries`，声明 `TestEntry$TestPage` 与 `TestEntry$DebugOverlay`（环境为 `client,server,standalone`）。核心 jar 只保留一个注释锚点注册表，因此**不装 demo 产物时不会因为找不到注册文件而告警，也不会有任何示例入口**。
 
-这是有意的：入口页开箱就有内容可点，后端也拿它们当参考内容做截图验收；`DebugOverlay` 是 Overlay，默认不启用。
+把 demo jar 放进 classpath 后，入口页就多了这两条记录；`DebugOverlay` 是 Overlay，默认不启用。后端开发拿它们做截图验收时，需要显式加上这个产物。
 
-代价也要写明白：它们随核心发布，**使用方无法移除**，只会在入口页里多出两条不是自己写的记录。如果将来这变得碍事，正确做法是把示例搬到独立产物或改成仅在开发环境声明——而不是在心里记住"那两条可以忽略"。
+### 入口 Overlay 的安装
+入口 Overlay 是一个普通 `DslScreen`，但通用 `DslRoot` **不会**自动创建它。后端在创建根之后、挂载任何普通页面之前显式调用：
+
+```kotlin
+val root = DslRoot(input, renderer, screenFactory, rootUtils)
+val overlayHandle = installEntryOverlays(root)
+// 之后才 root.children.collect(page) / showScreen { ... }
+```
+
+`installEntryOverlays` 只接受空的 `children`；根已关闭、没有 `screenFactory`、已经装过、或者页面先挂了，都会在创建任何 Screen 之前报错。返回值是挂载句柄：用 `root.children.remove(handle)` 只隐藏 Overlay，Screen 仍归该根；把句柄移除后可再次显式安装，那次会创建一个新的 Overlay Screen，旧的那个仍由根持有直到显式关闭或根关闭。
+
+这是 alpha 运行时的组合契约：旧后端代码仍然可以编译，但**不会自动获得入口 Overlay**，包括 `DebugOverlay`。后端必须显式加这一行；这是发布协调项，不是可选优化。
 
 ## 加载顺序
 ```kotlin
@@ -137,4 +148,4 @@ enabledOverlays.forEachWithId { Box { it.overlay() } }
 - 用 `forEachWithId` 让每个 Overlay 的身份由 Overlay 对象本身决定，而不是由书写位置决定——这样调整列表顺序不会让某个 Overlay 的状态串到别的 Overlay 上；
 - 每个 Overlay 各自包一层 `Box`，使它们成为互相独立的层叠容器，一个 Overlay 内部的布局不会影响另一个。
 
-这条路径是在根节点的 `DslScreen` 里执行的，而那个 Screen 只被建立、从不 `show()`——它是常驻的 Overlay 承载层，不是普通界面。
+这条路径是在 `installEntryOverlays` 安装在根上的 `DslScreen` 里执行的，而那个 Screen 只被建立、从不 `show()`——它是常驻的 Overlay 承载层，不是普通界面。

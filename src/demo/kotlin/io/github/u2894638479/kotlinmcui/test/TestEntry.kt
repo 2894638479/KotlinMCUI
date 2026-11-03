@@ -58,6 +58,7 @@ object TestEntry : DslEntryService {
         override val name get() = translateGlobal("kotlinmcui.debugoverlay")
         context(ctx: DslContext)
         override fun overlay() {
+            // The installer mounts this overlay screen first; the first ordinary page follows it.
             val screen = dataStore.root.children.getOrNull(1) as? DslScreen
             val debugOverlay = screen?.dataStore?.debugOverlay ?: dataStore.debugOverlay
             debugOverlay.content()

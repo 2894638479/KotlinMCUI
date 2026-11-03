@@ -31,9 +31,10 @@ parent: Backend
 | 仓库 | 产物 |
 | --- | --- |
 | 核心库 | `build/libs/kotlinmcui-<mod_version>.jar` |
+| 核心库（可选示例） | `build/libs/kotlinmcui-<mod_version>-demo.jar` |
 | 后端 | `build/libs/KotlinMCUI-backend-<mod_version>+<加载器>+<Minecraft 版本>.jar` |
 
-各自还有一个 `-sources.jar`。
+核心与 demo 各有自己的 `-sources.jar`。示例入口和 `Test*` 页面只在 demo jar 里，核心 jar 不包含它们；`./gradlew build` 会连同 demo 产物与打包边界校验一起跑。
 
 ## 启动游戏
 ```
@@ -51,6 +52,8 @@ parent: Backend
 JAVA_TOOL_OPTIONS="-Dkotlinmcui.preview=io.github.u2894638479.kotlinmcui.test.TestColorPage -Dkotlinmcui.preview.capture=true" ./gradlew runClient
 ```
 它会在游戏出现界面之后自动打开页面、**按帧**等它渲染完，再写一张截图进 `run/screenshots/` 并退出。退出码为 0 且截图内容正常，就说明"模组能加载、界面能画、事件循环没抛异常"。这个检查需要真实的显示与 GPU，无法在无头环境里运行。
+
+下面的 `test.Test*` 引用要求 demo jar 在运行 classpath 上。只依赖核心 jar 时先执行 `./gradlew build` 并把 `build/libs/kotlinmcui-<mod_version>-demo.jar` 加进后端的开发运行时；没有这个产物时预览会报告找不到类。
 
 **预览不需要运行配置**：属性直接给游戏 JVM 即可，`runClient` 本身就能带上它（`JAVA_TOOL_OPTIONS` 由 JVM 自己读取，而 Loom fork 出的游戏 JVM 会继承它）：
 

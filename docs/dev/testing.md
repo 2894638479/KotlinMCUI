@@ -10,7 +10,7 @@ parent: Dev
 ## 假后端
 假后端实现了全部后端接口，把职责委托给几个独立的小对象（渲染器、Screen 工厂、工具、元数据、输入），渲染参数与 Screen 类型都用 `Unit`。
 
-这套基建位于 `src/test`，而分发的产物只有 jar 与 sources jar，所以它是仓库内部的设计记录，不是可供依赖的公开 API；要测试自己的页面，得自己写一个后端实现。
+这套基建位于 `src/test`，分发的是核心 jar、可选的 demo jar 及各自的 sources jar；测试夹具本身不在这些产物里，所以它是仓库内部的设计记录，不是可供依赖的公开 API；要测试自己的页面，得自己写一个后端实现。
 
 它体现的取舍是：**只保留能影响逻辑的部分**。
 
@@ -35,6 +35,10 @@ parent: Dev
 5. 帧结束后把该子节点从根节点移除。
 
 第 3 步与第 5 步是这个辅助函数存在的主要理由：假后端有一根长期存在的 `TestRoot.root` 供普通用例使用，测试必须自己负责挂载与卸载，否则用例之间会互相污染。根不是进程级单例；需要独立树的用例用 `TestRoot.newRoot()` 建根，它的 Screen 工厂绑定这个根，`TestRoot.screen(root, …)` 创建的屏也属于它。
+
+测试夹具的根也和产品一样**从空 children 开始**，不会在 `newRoot()` 里偷偷装入口 Overlay。需要覆盖 Overlay 的用例显式调用 `installEntryOverlays(root)`；只测普通树的用例因此能真正观察到空根和 `null` 工厂路径。
+
+`src/demo` 的示例页通过独立 source set 编进 demo 产物，测试 classpath 显式包含 demo output；所以 `DslPreviewTest` 里的 `io.github...test.Test*` 引用仍能解析。示例入口的注册表也在 demo resources 里，不在核心 resources 里。
 
 同一进程里的测试仍共享 `DslId` 与 `static` 槽，测试之间没有完全隔离，所以每个用例仍从新建 Screen 开始。测试独立性必须来自真实的不同根、不同挂载和不同的工厂，而不是手写内部 `rootState` 或把全局根的屏挂到另一个根上——后者现在会被根拒绝，正是为了避免测试掩盖所有权错误。
 

@@ -7,7 +7,6 @@ import io.github.u2894638479.kotlinmcui.backend.DslRootUtils
 import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.component.FocusSource
 import io.github.u2894638479.kotlinmcui.context.checkedScale
-import io.github.u2894638479.kotlinmcui.entry.DslEntryLoader
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.math.ColorArray
 import io.github.u2894638479.kotlinmcui.math.MeasureArray
@@ -228,13 +227,9 @@ class DslRoot(
     internal val ownedScreenCount: Int get() = synchronized(lifecycleLock) { createdScreens.size }
 
     private val childGroup: DslChild.Group by lazy {
-        val factory = screenFactory
-        require(factory != null) { "this root cannot hold screens: it was built without a screen factory" }
-        val group = DslChild.Group {
+        DslChild.Group {
             error("DslRoot.children rows are mount handles: unmount the current screen instead of replacing it")
         }
-        mount(group, factory.create("Dsl Overlay") { DslEntryLoader.overlays() }.dslScreen)
-        group
     }
 
     private val childrenView: DslChild.Group by lazy {
@@ -263,7 +258,13 @@ class DslRoot(
     }
 
     /**
-     * This root's children: the framework overlay screen first, then the screens mounted on it.
+     * This root's mounted screens, starting empty.
+     *
+     * The root is a generic tree container: it does not know about entries or their overlay layer.
+     * A backend that wants the framework's entry overlays calls
+     * [io.github.u2894638479.kotlinmcui.entry.installEntryOverlays] once after creating the root and
+     * before mounting ordinary pages. A root with a `null` [screenFactory] can still expose its
+     * (empty) children; it just cannot create a screen to mount.
      *
      * A root child is a [DslScreen] belonging to this root. Mounting is only visibility: the same
      * screen may be unmounted, hidden and mounted again while it is open, but it cannot move to another

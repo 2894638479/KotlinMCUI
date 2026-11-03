@@ -6,7 +6,7 @@ parent: Start
 
 # 创建一个Demo
 ## 创建`Screen`
-首先以`TestPage()`作为内容进行演示。
+首先以`TestPage()`作为内容进行演示。`TestPage()`是框架的示例页，位于可选的 demo 产物（`src/demo`）中；只在核心 jar 的 classpath 上时它不存在，需要把 `demoJar` 一起放进开发/预览 classpath。自己的模组不需要它。
 如果要显示一个`Screen`，可以编写如下代码：
 ```kotlin
 showScreen {

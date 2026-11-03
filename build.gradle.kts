@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 plugins {
     kotlin("jvm")
     `java-library`
@@ -65,11 +67,31 @@ dependencies {
     testImplementation(coroutines)
 }
 
+// The examples are an optional artifact, not core classes. One extra source set keeps the build a
+// single project; nothing in the core source set depends on it.
+val demo = sourceSets.create("demo") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += output + sourceSets.main.get().output
+}
+
+configurations.named(demo.compileOnlyConfigurationName) {
+    extendsFrom(configurations.compileOnlyApi.get(), configurations.compileOnly.get())
+}
+
+// Tests may exercise example pages, so they see the demo classes and its entry registry explicitly.
+sourceSets.test {
+    compileClasspath += demo.output
+    runtimeClasspath += demo.output
+}
+
 tasks.test {
     useJUnitPlatform()
 }
 
 kotlin {
+    // Demo helpers such as the debug overlay legitimately read internal diagnostics. Same-project
+    // compilation association is the supported friend mechanism; the core API is not widened for it.
+    target.compilations.getByName("demo").associateWith(target.compilations.getByName("main"))
     jvmToolchain(21)
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
@@ -97,6 +119,83 @@ sourcesJar.from("LICENSE")
 
 tasks.jar {
     from("LICENSE")
+}
+
+// The demo jar carries only the example source set: no core classes are duplicated, and no core
+// platform metadata is copied. The registry is the demo entry declaration, not the core anchor.
+val demoJar = tasks.register<org.gradle.jvm.tasks.Jar>("demoJar") {
+    group = "build"
+    description = "Packages the optional example pages and their entry registry."
+    from(demo.output)
+    from("LICENSE")
+    archiveClassifier.set("demo")
+}
+
+val demoSourcesJar = tasks.register<org.gradle.jvm.tasks.Jar>("demoSourcesJar") {
+    group = "build"
+    description = "Sources for the optional demo artifact."
+    from(demo.allSource)
+    exclude("META-INF/kotlinmcui/**")
+    from("LICENSE")
+    archiveClassifier.set("demo-sources")
+}
+
+tasks.assemble {
+    dependsOn(demoJar, demoSourcesJar)
+}
+
+val verifyDemoPackaging = tasks.register("verifyDemoPackaging") {
+    group = "verification"
+    description = "Checks that examples stay out of the core jar and form a self-contained demo jar."
+    dependsOn(tasks.jar, demoJar)
+
+    fun names(file: java.io.File): Set<String> = ZipFile(file).use { zip ->
+        zip.entries().toList().map { it.name }.toSet()
+    }
+
+    fun text(file: java.io.File, entry: String): String = ZipFile(file).use { zip ->
+        val found = zip.getEntry(entry) ?: error("$file has no $entry")
+        zip.getInputStream(found).bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+
+    doLast {
+        val core = tasks.jar.get().archiveFile.get().asFile
+        val demoArtifact = demoJar.get().archiveFile.get().asFile
+        val demoClasses = "io/github/u2894638479/kotlinmcui/test/"
+
+        val coreNames = names(core)
+        check(coreNames.none { it.startsWith(demoClasses) && it.endsWith(".class") }) {
+            "the core jar still contains example classes: ${coreNames.filter { it.startsWith(demoClasses) && it.endsWith(".class") }}"
+        }
+        val coreRegistry = text(core, "META-INF/kotlinmcui/entries")
+        check(!coreRegistry.contains("TestEntry")) {
+            "the core registry still declares example entries:\n$coreRegistry"
+        }
+
+        val demoNames = names(demoArtifact)
+        check(demoNames.contains("${demoClasses}TestEntry.class")) {
+            "the demo jar is missing TestEntry: ${demoNames.filter { it.startsWith(demoClasses) }}"
+        }
+        check(demoNames.contains("${demoClasses}TestPageKt.class")) {
+            "the demo jar is missing an example page"
+        }
+        val unexpectedDemoClasses = demoNames.filter {
+            it.startsWith("io/github/u2894638479/kotlinmcui/") &&
+                it.endsWith(".class") &&
+                !it.startsWith(demoClasses)
+        }
+        check(unexpectedDemoClasses.isEmpty()) {
+            "the demo jar duplicates core classes: $unexpectedDemoClasses"
+        }
+        val demoRegistry = text(demoArtifact, "META-INF/kotlinmcui/entries")
+        check(demoRegistry.contains("TestEntry\$TestPage") && demoRegistry.contains("TestEntry\$DebugOverlay")) {
+            "the demo registry must declare both example entries:\n$demoRegistry"
+        }
+    }
+}
+
+tasks.named("check") {
+    dependsOn(verifyDemoPackaging)
 }
 
 tasks.processResources {
@@ -149,6 +248,8 @@ val changelogText = layout.projectDirectory.file("CHANGELOG.md").asFile
 publishMods {
     file = tasks.jar.get().archiveFile
     additionalFiles.from(sourcesJar.archiveFile)
+    additionalFiles.from(demoJar.flatMap { it.archiveFile })
+    additionalFiles.from(demoSourcesJar.flatMap { it.archiveFile })
     changelog = changelogText
     type = when {
         mod_version.contains("SNAPSHOT",true) -> ALPHA

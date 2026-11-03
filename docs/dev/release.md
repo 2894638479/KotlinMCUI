@@ -26,7 +26,11 @@ parent: Dev
    git push origin v1.0.0-alpha.32       # 普通 git push 不会推 tag
    ```
 
-4. `release` workflow 被触发：先跑 `assertReleaseTag`（tag 必须等于 `v<mod_version>`，不一致直接失败），再跑 `publishMods` 发到 Modrinth / CurseForge / GitHub。
+4. `release` workflow 被触发：先跑 `assertReleaseTag`（tag 必须等于 `v<mod_version>`，不一致直接失败），再跑 `publishMods` 发到 Modrinth / CurseForge / GitHub。发布列表是核心 jar、核心 sources jar、demo jar 与 demo sources jar；demo 示例与入口注册表不在核心 jar 里。
+
+## 发布门禁
+
+这是 alpha 运行时组合变更：核心不再自动创建入口 Overlay。后端必须改为在创建根之后、挂页面之前调用 `installEntryOverlays(root)`；不改的后端仍能启动，但会静默失去入口 Overlay 与 `DebugOverlay`。核心仓库不包含后端代码，因此这个 adoption 由后端发布流程验证（配置页、入口 Overlay、DebugOverlay 各开一次），不是核心构建能覆盖的。
 
 ## 失败了怎么办
 

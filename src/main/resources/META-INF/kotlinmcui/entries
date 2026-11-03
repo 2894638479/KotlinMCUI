@@ -1,3 +1,1 @@
-# The framework's own example entries. One line per entry: <class> <env>[,<env>...]
-io.github.u2894638479.kotlinmcui.test.TestEntry$TestPage      client,server,standalone
-io.github.u2894638479.kotlinmcui.test.TestEntry$DebugOverlay  client,server,standalone
+# The core jar ships no entries. Keeping this anchor makes discovery treat an installation without the demo artifact as normal.

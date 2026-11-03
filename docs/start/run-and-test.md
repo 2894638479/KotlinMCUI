@@ -10,9 +10,9 @@ parent: Start
 按照各自加载器的教程，运行你的模组。进入游戏后打开模组列表页面，在里面应该可以找到`KotlinMCUI`和`KotlinMCUI-backend`两个模组。
 如果是`fabric`，需要安装`modmenu`进入模组页面。
 
-`KotlinMCUI-backend`应该有一个配置页面的入口。进入这个配置页面，你可以看到一些测试项目。观察它的行为是否正常。
+`KotlinMCUI-backend`应该有一个配置页面的入口。进入这个配置页面，你可以看到已加载的入口。若要看到框架自带的测试项目，需要再把可选的 demo jar（`kotlinmcui-<版本>-demo.jar`）放进游戏 classpath；只装核心 jar 时没有任何 `Test*` 示例入口，这是正常的。
 
-如果展示不了测试页面，请重新检查之前的步骤。
+如果展示不了测试页面，请先确认 demo 产物在 classpath 上，再重新检查之前的步骤。
 
 如果你在开发**后端本身**而不是使用它，验证方式不一样：见[构建与运行](../backend/build)，那里用的是同一套预览机制。
 
@@ -44,6 +44,8 @@ $env:JAVA_TOOL_OPTIONS="-Dkotlinmcui.preview=com.example.mypackage.MyPage"; .\gr
 ```
 
 默认**只打开页面**，不截屏也不退出（适合自己看），日志里会打出 `preview: opened '<引用>' as <类#方法>`。再追加 `-Dkotlinmcui.preview.capture=true` 就变成给机器用的模式：拍一张截图写进 `run/screenshots/`、退出；引用解析不出来、页面构建或渲染时抛异常、截图没写出来，退出码都是非零。
+
+下面的示例引用属于 `io.github.u2894638479.kotlinmcui.test` 包，它们现在只在可选的 demo 产物里；只依赖核心 jar 时这些类不存在，需要把 `demoJar`（以及它的 resources）加进运行 classpath。
 
 引用的两种写法：IDE 里直接复制的顶层函数引用（`com.example.mypackage.MyPage`，它的 JVM 类名是**文件名 + `Kt`**，所以文件要与函数同名；文件上写了 `@file:JvmName` 或名字不同就只能用下面这种），以及显式的 `包.类#方法`。后者覆盖静态函数，以及 **object**、**companion** 或能用无参构造器建出来的类的成员——入口就是这种，例如 `io.github.u2894638479.kotlinmcui.test.TestEntry$TestPage#content`、`…TestEntry$DebugOverlay#overlay`。**预览指定的是一个函数**：只给类名不会去猜哪个函数画页面，那样只会报"找不到"。页面只接受两种形状：只要 DSL 上下文，或者额外参数**全部有默认值**——预览没有实参可传，只能按零值调用它们。只要有一个额外参数没有默认值就会被拒绝，日志里会告诉你试过哪些引用、以及哪个参数缺默认值。返回值类型不限。
 

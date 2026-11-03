@@ -1,54 +1,47 @@
 package io.github.u2894638479.kotlinmcui.integration
 
-import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
+import io.github.u2894638479.kotlinmcui.container.DslRoot
 import io.github.u2894638479.kotlinmcui.container.DslScreen
-import io.github.u2894638479.kotlinmcui.integration.TestRoot
 import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
+import io.github.u2894638479.kotlinmcui.entry.installEntryOverlays
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.modifier.Modifier
 import io.github.u2894638479.kotlinmcui.modifier.size
-import kotlin.test.*
-import org.junit.jupiter.api.AfterEach
-import org.junit.jupiter.api.BeforeEach
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertSame
 
 /**
- * The root's child list starts with the overlay screen that [TestRoot.children] builds on first
- * use, and a mounted page follows it.
+ * The explicit installer mounts the entry overlay through the root's public child path, before pages.
  *
- * Nothing else asserts this: deleting the `collect` from that lazy initializer leaves the whole suite
- * green (measured), even though the framework's own debug overlay reads the mounted page at a fixed
- * index. This case is what makes that deletion fail.
- *
- * Falsifiable: remove the `collect` call from the `TestRoot.children` initializer and the first
- * assertion fails, because the root then starts out empty.
+ * The root itself starts empty; this case fails if the installer stops using the guarded path or if
+ * pages are allowed to be mounted before it.
  */
 class DslMountPathTest {
-    private var previous: (() -> DslPlatformUtils)? = null
 
-    @BeforeEach
-    fun setUp() {
-        previous = TestRuntime.publish()
-        TestBackend.resetPreview()
-    }
-
-    @AfterEach
-    fun tearDown() {
-        TestBackend.resetPreview()
-        TestRuntime.restore(previous)
-    }
+    private fun page(root: DslRoot) =
+        TestRoot.screen(root, "page") { Spacer(Modifier.size(10.px, 10.px), "spacer") }
 
     @Test
-    fun `the overlay screen is the root's first child`() {
-        val overlay = assertIs<DslScreen>(TestRoot.children.firstOrNull(), "the root starts with the overlay screen")
-        assertEquals("Dsl Overlay", overlay.dataStore.title)
+    fun `the installed overlay is the root's first child`() {
+        val root = TestRoot.newRoot()
+        try {
+            val handle = installEntryOverlays(root)
+            val overlay = assertIs<DslScreen>(root.children.first())
+            assertEquals("Dsl Overlay", overlay.dataStore.title)
+            assertSame(root.state, overlay.dataStore.rootState)
+            assertSame(handle.currentComponent(), overlay)
 
-        // A mounted page lands after the overlay, which is the index the debug overlay reads.
-        val holder = TestBackend.create("page") { Spacer(Modifier.size(10.px, 10.px), "spacer") }
-        holder.show()
-        assertEquals(
-            listOf("Dsl Overlay", "page"),
-            TestRoot.children.map { (it as DslScreen).dataStore.title },
-            "a shown page is appended after the overlay"
-        )
+            // The debug overlay reads the page at the fixed position after this layer.
+            root.children.collect(page(root))
+            assertEquals(
+                listOf("Dsl Overlay", "page"),
+                root.children.map { (it as DslScreen).dataStore.title },
+                "the installer is called before ordinary pages",
+            )
+        } finally {
+            root.close()
+        }
     }
 }

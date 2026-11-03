@@ -10,6 +10,7 @@ import io.github.u2894638479.kotlinmcui.dsl.stable
 import io.github.u2894638479.kotlinmcui.dsl.ui.Column
 import io.github.u2894638479.kotlinmcui.dsl.ui.EditableText
 import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
+import io.github.u2894638479.kotlinmcui.entry.installEntryOverlays
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.input.PreeditInfo
 import io.github.u2894638479.kotlinmcui.math.Position
@@ -81,10 +82,12 @@ class DslRootMountTest {
     }
 
     @Test
-    fun `the framework overlay is a screen of this root`() {
+    fun `an explicitly installed entry overlay is a screen of this root`() {
         val root = TestRoot.newRoot()
         try {
-            val overlay = assertIs<DslScreen>(root.children.firstOrNull(), "the root starts with the overlay screen")
+            assertTrue(root.children.isEmpty(), "the generic root starts empty")
+            installEntryOverlays(root)
+            val overlay = assertIs<DslScreen>(root.children.firstOrNull(), "the installer mounts the overlay first")
             assertEquals("Dsl Overlay", overlay.dataStore.title)
             assertSame(root, overlay.dataStore.root)
             assertSame(root.state, overlay.dataStore.rootState)
