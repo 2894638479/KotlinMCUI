@@ -27,13 +27,13 @@ class PropertyKeyTest {
     private fun render(root: DslRoot, screen: io.github.u2894638479.kotlinmcui.container.DslScreen) =
         kotlin.context(TestBackend, Unit, Position(0.px, 0.px)) { screen.render<Unit>() }
 
-    private fun pageWith(tag: String, body: io.github.u2894638479.kotlinmcui.dsl.DslFunction) =
-        TestBackend.create(tag, body).dslScreen
+    private fun pageWith(root: DslRoot, tag: String, body: io.github.u2894638479.kotlinmcui.dsl.DslFunction) =
+        TestRoot.screen(root, tag, body)
 
     @Test
     fun `two declaration sites using one key are recorded`() {
         val root = TestRoot.newRoot()
-        val screen = pageWith("dup") {
+        val screen = pageWith(root, "dup") {
             // Two distinct lambdas -> two distinct declaration sites, one key.
             val first = stable.property(key = "shared") { 1 }
             val second = stable.property(key = "shared") { "two".length }
@@ -50,7 +50,7 @@ class PropertyKeyTest {
     @Test
     fun `one declaration site using the same key every frame is not recorded`() {
         val root = TestRoot.newRoot()
-        val screen = pageWith("single") {
+        val screen = pageWith(root, "single") {
             val only = stable.property(key = "only") { 1 }
             Spacer(Modifier.size(only.value.px, 10.px), "spacer")
         }

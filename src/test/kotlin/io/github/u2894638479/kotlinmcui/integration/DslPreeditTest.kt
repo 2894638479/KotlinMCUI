@@ -1,6 +1,7 @@
 package io.github.u2894638479.kotlinmcui.integration
 
 import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
+import io.github.u2894638479.kotlinmcui.container.DslChild
 import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.integration.TestRoot
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach
 class DslPreeditTest {
 
     private var previousBackendProvider: (() -> DslPlatformUtils)? = null
+    private var mounted: DslChild? = null
 
     @BeforeEach
     fun setUp() {
@@ -31,14 +33,16 @@ class DslPreeditTest {
     @AfterEach
     fun tearDown() {
         TestRoot.setFocus(null)
+        mounted?.let { TestRoot.children.remove(it) }
+        mounted = null
         TestBackend.resetPreview()
         TestRuntime.restore(previousBackendProvider)
     }
 
     private fun buildScreen(function: DslFunction): DslScreen {
         val holder = TestBackend.create("test", function)
-        holder.show()
         TestBackend.renderFrame(holder.dslScreen)
+        mounted = TestRoot.children.collect(holder.dslScreen)
         return holder.dslScreen
     }
 

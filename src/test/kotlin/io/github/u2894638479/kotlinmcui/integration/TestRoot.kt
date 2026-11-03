@@ -5,6 +5,8 @@ import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.component.FocusSource
 import io.github.u2894638479.kotlinmcui.container.DslChild
 import io.github.u2894638479.kotlinmcui.container.DslRoot
+import io.github.u2894638479.kotlinmcui.container.DslScreen
+import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
@@ -25,17 +27,27 @@ internal object TestRoot {
     private val state get() = root.state
 
     /**
-     * A fresh root with the fake platform's pieces.
+     * A fresh root with the fake platform's pieces and a factory bound to it.
      *
      * Cases that need a second (or throwaway) tree build one of these directly instead of asking the
-     * runtime for the process root.
+     * runtime for the process root. Screens created through this root's factory belong to it, and its
+     * overlay screen is created the same way.
      */
-    fun newRoot(): DslRoot = DslRoot(
-        input = TestInput,
-        renderer = TestRenderer,
-        screenFactory = TestScreenFactory,
-        rootUtils = TestUtils,
-    ).apply { scale = 1.0 }
+    fun newRoot(): DslRoot {
+        lateinit var root: DslRoot
+        root = DslRoot(
+            input = TestInput,
+            renderer = TestRenderer,
+            screenFactory = RootBoundScreenFactory { root },
+            rootUtils = TestUtils,
+        ).apply { scale = 1.0 }
+        return root
+    }
+
+    /** Create a screen owned by [root], without mounting it. */
+    fun screen(root: DslRoot, title: String, body: DslFunction): DslScreen =
+        root.screenFactory?.create(title, body)?.dslScreen
+            ?: error("this test root has no screen factory")
 
     val rect: MutRect get() = root.rect
     val children: DslChild.Group get() = root.children

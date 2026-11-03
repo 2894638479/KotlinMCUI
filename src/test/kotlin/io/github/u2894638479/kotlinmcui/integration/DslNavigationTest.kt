@@ -1,6 +1,7 @@
 package io.github.u2894638479.kotlinmcui.integration
 
 import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
+import io.github.u2894638479.kotlinmcui.container.DslChild
 import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.integration.TestRoot
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
@@ -22,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach
 class DslNavigationTest {
 
     private var previousBackendProvider: (() -> DslPlatformUtils)? = null
+    private var mounted: DslChild? = null
 
     @BeforeEach
     fun setUp() {
@@ -31,21 +33,21 @@ class DslNavigationTest {
     @AfterEach
     fun tearDown() {
         TestRoot.setFocus(null)
-        // Move the page out of the root again: `show` mounts it, and a leftover child would be
-        // navigated into by every later case in the same JVM.
+        // A leftover child would be navigated into by every later case in the same JVM.
+        mounted?.let { TestRoot.children.remove(it) }
+        mounted = null
         TestBackend.resetPreview()
         TestRuntime.restore(previousBackendProvider)
     }
 
     /**
-     * Mount a page the way the framework does and run one frame, so the root can see it and its
-     * components have their rects - the grid views group children by rect, and the traversal only
+     * Run one frame so components have their rects, then keep the screen mounted: the traversal only
      * reaches what the root holds.
      */
     private fun buildScreen(function: DslFunction): DslScreen {
         val holder = TestBackend.create("test", function)
-        holder.show()
         TestBackend.renderFrame(holder.dslScreen)
+        mounted = TestRoot.children.collect(holder.dslScreen)
         return holder.dslScreen
     }
 

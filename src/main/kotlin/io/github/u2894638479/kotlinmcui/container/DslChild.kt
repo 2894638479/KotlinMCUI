@@ -14,9 +14,16 @@ import io.github.u2894638479.kotlinmcui.dsl.DslFunction
  * without changing its identity. The [Group] interface is the managed collection
  * of children used throughout the tree.
  */
-class DslChild internal constructor(private var component: DslComponent) {
+class DslChild internal constructor(
+    private var component: DslComponent,
+    /** Rejects replacing the component; a root's child wrapper is a mount handle, not a tree slot. */
+    private val changeGuard: ((DslComponent) -> Unit)? = null,
+) {
     fun currentComponent() = component
-    fun change(component: DslComponent) = apply { this.component = component }
+    fun change(component: DslComponent) = apply {
+        changeGuard?.invoke(component)
+        this.component = component
+    }
     inline fun change(action: (DslComponent)-> DslComponent) = change(action(currentComponent()))
 
     interface Group: List<DslComponent> {
@@ -30,6 +37,7 @@ class DslChild internal constructor(private var component: DslComponent) {
 
     companion object {
         fun Group(): Group = GroupImpl()
+        internal fun Group(changeGuard: (DslComponent) -> Unit): Group = GroupImpl(changeGuard)
         fun Group.reverseRead(): Group = object : Group, List<DslComponent> by asReversed() {
             override fun collect(child: DslComponent) = this@reverseRead.collect(child)
             override fun collectAll(list: List<DslComponent>) {
@@ -50,8 +58,12 @@ class DslChild internal constructor(private var component: DslComponent) {
         }
     }
 
-    private class GroupImpl private constructor(private val mutList: MutableList<DslChild>): Group, List<DslComponent> by mutList.mapView({it.component}){
+    private class GroupImpl private constructor(
+        private val mutList: MutableList<DslChild>,
+        private val changeGuard: ((DslComponent) -> Unit)? = null,
+    ): Group, List<DslComponent> by mutList.mapView({it.component}){
         constructor():this(mutableListOf())
+        constructor(changeGuard: (DslComponent) -> Unit):this(mutableListOf(), changeGuard)
         companion object {
             val empty = GroupImpl(object : AbstractMutableList<DslChild>() {
                 override fun set(index: Int, element: DslChild): DslChild { error("empty DslChild.Group") }
@@ -64,10 +76,10 @@ class DslChild internal constructor(private var component: DslComponent) {
             })
         }
 
-        override fun collect(child: DslComponent) = DslChild(child).also { mutList += it }
+        override fun collect(child: DslComponent) = DslChild(child, changeGuard).also { mutList += it }
 
         override fun collectAll(list: List<DslComponent>) {
-            mutList.addAll(list.map { DslChild(it) })
+            mutList.addAll(list.map { DslChild(it, changeGuard) })
         }
 
         override fun remove(child: DslChild) {

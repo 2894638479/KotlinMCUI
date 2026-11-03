@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * One root: the state, the viewport and the children that belong to it.
@@ -59,8 +60,11 @@ class DslRoot(
      * against the frame loop.
      */
     fun post(block: () -> Unit) {
-        if(rootUtils.isOnSessionThread) block()
-        else sessionScope.launch { block() }
+        if(rootUtils.isOnSessionThread) {
+            if(!closed) block()
+        } else {
+            sessionScope.launch { if(!closed) block() }
+        }
     }
 
     /**
@@ -144,7 +148,7 @@ class DslRoot(
     internal val triangleColors = ColorArray(3)
 
     /**
-     * The session slots of this root: keyed by the bare key, shared by every screen mounted here.
+     * The session slots of this root: keyed by the bare key, shared by every screen created here.
      *
      * Concurrent for the same reason the process-wide static map is: one process may render several
      * roots on different threads, and every access is a single-key map operation. [close] runs each
@@ -152,7 +156,20 @@ class DslRoot(
      */
     internal val sessionPropertyMap = java.util.concurrent.ConcurrentHashMap<DslId, PropertyLifeScope.TimedProperty<*>>()
 
-    private var closed = false
+    private val lifecycleLock = Any()
+    @Volatile private var closed = false
+
+    /**
+     * Every store this root has created, mounted or not.
+     *
+     * Hiding a screen only removes it from the tree; the root still owns its stable/local state and
+     * releases it when the root closes. Concurrent so a backend can prepare roots and screens before
+     * the render thread starts driving them.
+     */
+    private val createdScreens = ConcurrentHashMap<DslDataStore, Boolean>().keySet(true)
+
+    /** Screens currently in [children]; used to reject a second simultaneous mount. */
+    private val mountedScreens = ConcurrentHashMap<DslScreen, Boolean>().keySet(true)
 
     /** Whether [close] has run. */
     val isClosed: Boolean get() = closed
@@ -165,56 +182,113 @@ class DslRoot(
      * the only one that knows what it started. What the door guarantees is that a frame arriving after
      * the close fails here, in the right place, instead of drawing into a root nobody is looking at.
      *
+     * Every screen store this root created is closed, including hidden screens; that release does not
+     * call the backend's per-screen navigation callback. The root claims the closed transition once
+     * under [lifecycleLock], but cleanup runs on the caller's thread and does not wait for a frame.
      * Calling it twice is fine.
      */
     fun close() {
-        if(closed) return
-        closed = true
-        sessionScope.cancel()
-        sessionPropertyMap.values.forEach { it.onClear() }
+        val screens: List<DslDataStore>
+        synchronized(lifecycleLock) {
+            if(closed) return
+            closed = true
+            screens = createdScreens.toList()
+            createdScreens.clear()
+            mountedScreens.clear()
+        }
+        val failures = CleanupFailures()
+        screens.forEach { screen -> failures.run { screen.dslScreen.closeFromRoot() } }
+        val sessionEntries = sessionPropertyMap.values.toList()
         sessionPropertyMap.clear()
+        sessionEntries.forEach { property -> failures.run { property.onClear() } }
+        failures.run { sessionScope.cancel() }
+        failures.throwIfAny()
     }
 
     internal fun checkOpen(what: String) {
         check(!closed) { "this root is closed: ${what} is not available after DslRoot.close()" }
     }
-    private val rawChildren: DslChild.Group by lazy {
+
+    internal fun registerScreen(store: DslDataStore) {
+        synchronized(lifecycleLock) {
+            check(!closed) { "this root is closed: creating a screen is not available after DslRoot.close()" }
+            createdScreens += store
+        }
+    }
+
+    private val childGroup: DslChild.Group by lazy {
         val factory = screenFactory
         require(factory != null) { "this root cannot hold screens: it was built without a screen factory" }
-        DslChild.Group().also {
-            it.collect(factory.create("Dsl Overlay") { DslEntryLoader.overlays() }.dslScreen)
+        val group = DslChild.Group {
+            error("DslRoot.children rows are mount handles: unmount the current screen instead of replacing it")
+        }
+        mount(group, factory.create("Dsl Overlay") { DslEntryLoader.overlays() }.dslScreen)
+        group
+    }
+
+    private val childrenView: DslChild.Group by lazy {
+        val group = childGroup
+        object : DslChild.Group, List<DslComponent> by group {
+            override fun collect(child: DslComponent) = mount(group, child.asRootScreen())
+
+            override fun collectAll(list: List<DslComponent>) {
+                checkOpen("mounting screens")
+                val screens = list.map { it.asRootScreen() }
+                val seen = mutableSetOf<DslScreen>()
+                screens.forEach { checkMountable(it, seen) }
+                group.collectAll(screens)
+                screens.forEach {
+                    mountedScreens += it
+                    it.dataStore.markMounted()
+                }
+            }
+
+            override fun remove(child: DslChild) {
+                checkOpen("unmounting a screen")
+                group.remove(child)
+                (child.currentComponent() as? DslScreen)?.let { mountedScreens.remove(it) }
+            }
         }
     }
 
     /**
-     * This root's children: the overlay screen first, then whatever is mounted on it.
+     * This root's children: the framework overlay screen first, then the screens mounted on it.
      *
-     * Mounting stamps the mounted screen's store with this root's state, so the components that screen
-     * builds find their own tree through `dataStore.rootState` rather than guessing a global root.
-     * The stamp is written on **every** [DslChild.Group.collect], not only the first one: writing it
-     * again is a no-op for a screen that comes back to the same root, and re-writing it is the only
-     * thing that stops a screen taken off one root from answering with that root's state once it is
-     * mounted on another.
+     * A root child is a [DslScreen] belonging to this root. Mounting is only visibility: the same
+     * screen may be unmounted, hidden and mounted again while it is open, but it cannot move to another
+     * root or appear twice at once. The returned [DslChild] is a mount handle; [DslChild.change] is
+     * rejected so it cannot become a way to insert a component that never went through this check.
      *
-     * Removing does not clear the stamp. A hidden screen is not a destroyed one, and it is still the
-     * screen this root last mounted; the stamp lives on the screen's store, so it survives the child
-     * wrapper being thrown away.
-     *
-     * The viewport is deliberately **not** stamped here. The owner writes [rect] every frame, and that
-     * single write is the truth for the rect - a second write at mounting time would be a second truth.
+     * The viewport is not stored here. The owner writes [rect] every frame, and that single write is
+     * the truth for the rect - a second write at mounting time would be a second truth.
      */
-    val children: DslChild.Group by lazy {
-        object : DslChild.Group, List<DslComponent> by rawChildren {
-            override fun collect(child: DslComponent) = checkOpen("mounting a screen").let { rawChildren.collect(child) }.also {
-                (child as? DslScreen)?.let { screen -> screen.dataStore.rootState = state }
-            }
-
-            override fun collectAll(list: List<DslComponent>) {
-                list.forEach { collect(it) }
-            }
-
-            override fun remove(child: DslChild) = checkOpen("unmounting a screen").let { rawChildren.remove(child) }
+    val children: DslChild.Group
+        get() {
+            checkOpen("accessing screens")
+            return childrenView
         }
+
+    private fun DslComponent.asRootScreen(): DslScreen =
+        this as? DslScreen ?: error("DslRoot.children accepts only DslScreen, was ${this::class.simpleName}")
+
+    private fun checkMountable(screen: DslScreen, seen: MutableSet<DslScreen> = mutableSetOf()) {
+        checkOpen("mounting a screen")
+        check(screen.dataStore.root === this) {
+            "a screen belongs to the root in its DslDataStore and cannot be mounted on another root"
+        }
+        screen.checkOpen("mounting a screen")
+        check(!mountedScreens.contains(screen)) {
+            "this screen is already mounted on this root; unmount it before mounting it again"
+        }
+        check(seen.add(screen)) { "this screen appears twice in one mount list" }
+    }
+
+    private fun mount(group: DslChild.Group, screen: DslScreen): DslChild {
+        checkMountable(screen)
+        val child = group.collect(screen)
+        mountedScreens += screen
+        screen.dataStore.markMounted()
+        return child
     }
 
     /**

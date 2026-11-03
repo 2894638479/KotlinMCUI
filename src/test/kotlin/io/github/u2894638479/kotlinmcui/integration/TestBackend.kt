@@ -132,15 +132,35 @@ internal object TestRenderer : DslRootRenderer<Unit> {
 // ── Screen factory ───────────────────────────────────────────────────────────
 
 internal object TestScreenFactory : DslRootScreenFactory<Unit> {
-    private var mounted: DslChild? = null
+    private val delegate by lazy { RootBoundScreenFactory { TestRoot.root } }
 
     /** The title the last screen was created with; a test clears it through [TestBackend.resetPreview]. */
+    var lastTitle: String?
+        get() = delegate.lastTitle
+        set(value) { delegate.lastTitle = value }
+
+    override fun create(title: String, dslFunction: DslFunction) = delegate.create(title, dslFunction)
+
+    /** Unmount whatever a case opened: a leftover child would be rendered by every later case. */
+    fun unmount() = delegate.unmount()
+}
+
+/**
+ * A fake screen factory bound to one root.
+ *
+ * The production factory is per root too; a shared factory would manufacture screens for one root and
+ * let tests mount them on another, which is exactly the ownership bug the root now rejects.
+ */
+internal class RootBoundScreenFactory(private val root: () -> DslRoot) : DslRootScreenFactory<Unit> {
+    private var mounted: DslChild? = null
+
     var lastTitle: String? = null
 
     override fun create(title: String, dslFunction: DslFunction): DslScreenHolder<Unit> {
         lastTitle = title
+        val target = root()
         return object : DslScreenHolder<Unit> {
-            private val store = DslDataStore(TestPlatform, TestRoot.root, title, {}, dslFunction)
+            private val store = DslDataStore(TestPlatform, target, title, {}, dslFunction)
             // A real backend mounts in its own screen's lifecycle (the Minecraft Screen's added and
             // removed), which a headless fake does not have - showing is the only event it can hang
             // mounting on. A page that is never mounted is never built, and so never gets to fail.
@@ -153,12 +173,11 @@ internal object TestScreenFactory : DslRootScreenFactory<Unit> {
 
     private fun mount(screen: DslScreen) {
         unmount()
-        mounted = TestRoot.children.collect(screen)
+        mounted = root().children.collect(screen)
     }
 
-    /** Unmount whatever a case opened: a leftover child would be rendered by every later case. */
     fun unmount() {
-        mounted?.let { TestRoot.children.remove(it) }
+        mounted?.let { root().children.remove(it) }
         mounted = null
     }
 }

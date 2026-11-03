@@ -23,6 +23,10 @@ import io.github.u2894638479.kotlinmcui.modifier.padding
 
 /**
  * The top-level screen component that orchestrates the build-layout-render cycle.
+ *
+ * A screen belongs to the root of its [DslDataStore] for its whole life. Mounting is only visibility:
+ * it does not move the screen or dispose it, and the same root may hide and show it again while it is
+ * open. Closing is terminal.
  */
 class DslScreen private constructor(
     override val dataStore: DslDataStore,
@@ -35,10 +39,42 @@ class DslScreen private constructor(
         DslScopeImpl(DslId(dataStore), Modifier, DslContext(dataStore), {}, scaleContext = dataStore),
     )
 
-    /** Release this screen's properties and hand control back to the backend. */
-    fun close() {
-        dataStore.dispose()
-        dataStore.onClose()
+    private enum class CloseState { OPEN, CLOSING, CLOSED }
+
+    private val closeLock = Any()
+    @Volatile private var closeState = CloseState.OPEN
+
+    /** Whether this screen has finished closing. */
+    val isClosed: Boolean get() = closeState == CloseState.CLOSED
+
+    internal fun checkOpen(what: String) {
+        check(closeState == CloseState.OPEN) {
+            "this screen is closed or closing: $what is not available after DslScreen.close()"
+        }
+    }
+
+    /**
+     * Release this screen's properties and hand control back to the backend exactly once.
+     *
+     * Cleanup runs even when one dispose callback throws; the first failure is rethrown with later ones
+     * suppressed. A close that races with [DslRoot.close] does not notify the backend twice: whichever
+     * call claims the open state decides whether navigation is requested.
+     */
+    fun close() = close(notifyBackend = true)
+
+    /** Terminal close from the owning root: release state without a per-screen navigation callback. */
+    internal fun closeFromRoot() = close(notifyBackend = false)
+
+    private fun close(notifyBackend: Boolean) {
+        synchronized(closeLock) {
+            if(closeState != CloseState.OPEN) return
+            closeState = CloseState.CLOSING
+        }
+        val failures = CleanupFailures()
+        failures.run { dataStore.dispose() }
+        if(notifyBackend) failures.run { dataStore.onClose() }
+        synchronized(closeLock) { closeState = CloseState.CLOSED }
+        failures.throwIfAny()
     }
 
     init { instance = this }
@@ -47,6 +83,7 @@ class DslScreen private constructor(
     override var children = DslChild.Group()
 
     override fun build() {
+        checkOpen("building")
         children = DslChild.Group()
         overlays = DslChild.Group()
         val ctx = DslContext(dataStore)
@@ -128,10 +165,13 @@ class DslScreen private constructor(
     }
 
     context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
-    override fun <RP> render() = dataStore.frame { buildFinish ->
-        build()
-        buildFinish()
-        delegate.render()
+    override fun <RP> render() {
+        checkOpen("rendering")
+        dataStore.frame { buildFinish ->
+            build()
+            buildFinish()
+            delegate.render()
+        }
     }
 
     /**

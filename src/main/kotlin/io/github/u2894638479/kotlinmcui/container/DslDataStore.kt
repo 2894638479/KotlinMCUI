@@ -14,7 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Central data store for a screen instance.
  *
- * Holds the platform's utils and the root it is mounted on, frame timing, and four [PropertyLifeScope]
+ * Holds the platform's utils and the root it belongs to, frame timing, and four [PropertyLifeScope]
  * instances, one per boundary. Their lifetimes only ever grow:
  *
  * - [localLifeScope]: one **frame** - a property not read this frame is disposed at its end
@@ -61,18 +61,21 @@ class DslDataStore(
 
 
 
+    @Volatile private var mountedOnce = false
+
     /**
-     * The state of the tree this screen is mounted on, or `null` while it is not mounted anywhere.
+     * The state of [root], or `null` until this screen has been mounted at least once.
      *
-     * This is the link a component follows to find its own tree: `DslRoot.children.collect` stamps it
-     * on the screen's store at mounting time, and stamps it again on every later mount, so a screen
-     * moved to another root answers from the new one. Removing a screen does not clear it - a hidden
-     * screen is not a destroyed one.
-     *
-     * `null` therefore means "never mounted", and reading focus or hover from a component in that state
-     * fails loudly rather than falling back to some other tree's state.
+     * The root is fixed at construction, so this is only a derived view of its one owner. Once mounted,
+     * hiding the screen does not clear it: a hidden screen still belongs to that root. `null` therefore
+     * means "never mounted", and reading focus or hover from a component in that state fails loudly
+     * rather than falling back to another tree's state.
      */
-    internal var rootState: DslRootState? = null
+    internal val rootState: DslRootState? get() = if(mountedOnce) root.state else null
+
+    internal fun markMounted() {
+        mountedOnce = true
+    }
 
     companion object {
         /**
@@ -118,30 +121,49 @@ class DslDataStore(
      * `ClassCastException`.
      */
     val staticLifeScope = PropertyLifeScope(this,true,staticPropertyMap)
-    /** The root-bounded scope: shared by every screen on this root, released by `root.close()`. */
+    /** The root-bounded scope: shared by every screen created for this root, released by `root.close()`. */
     val sessionLifeScope = PropertyLifeScope(this, false, root.sessionPropertyMap, isSession = true)
 
-    fun frame(action:(() -> Unit) -> Unit) = try {
+    fun frame(action:(() -> Unit) -> Unit) {
         frameBeginNano = System.nanoTime()
         frameIndex++
-        action {
-            debugOverlay.dslRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
+        var primary: Throwable? = null
+        try {
+            action {
+                debugOverlay.dslRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
+            }
+        } catch(failure: Throwable) {
+            primary = failure
+            throw failure
+        } finally {
+            var cleanupFailure: Throwable? = null
+            try {
+                localLifeScope.clearOutdated()
+            } catch(failure: Throwable) {
+                cleanupFailure = failure
+            }
+            debugOverlay.frameRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
+            debugOverlay.backendRenderTimeMs = debugOverlay.frameRenderTimeMs - debugOverlay.dslRenderTimeMs
+            cleanupFailure?.let { failure ->
+                val businessFailure = primary
+                if(businessFailure == null) throw failure
+                if(businessFailure !== failure) businessFailure.addSuppressed(failure)
+            }
         }
-    } finally {
-        localLifeScope.clearOutdated()
-        debugOverlay.frameRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
-        debugOverlay.backendRenderTimeMs = debugOverlay.frameRenderTimeMs - debugOverlay.dslRenderTimeMs
     }
 
     /**
-     * Release this screen's per-screen state, running the cleanup actions of every
-     * remaining [stableLifeScope] and [localLifeScope] entry.
+     * Release this screen's per-screen state, running the cleanup actions of every remaining
+     * [stableLifeScope] and [localLifeScope] entry.
      *
-     * The static scope is process-wide and is deliberately left alone.
+     * Both scopes are drained even when an earlier cleanup throws; the first failure is rethrown with
+     * later ones suppressed. The static scope is process-wide and is deliberately left alone.
      */
     fun dispose() {
-        stableLifeScope.clear()
-        localLifeScope.clear()
+        val failures = CleanupFailures()
+        failures.run { stableLifeScope.clear() }
+        failures.run { localLifeScope.clear() }
+        failures.throwIfAny()
     }
 
     var pauseGame = true
@@ -187,5 +209,9 @@ class DslDataStore(
         override val focusedId get() = rootState?.focused
         override val hoveredId get() = rootState?.hovered
         override val mouse get() = root.input.mouse
+    }
+
+    init {
+        root.registerScreen(this)
     }
 }

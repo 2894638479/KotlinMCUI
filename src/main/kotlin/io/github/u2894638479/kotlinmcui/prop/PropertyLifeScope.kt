@@ -1,5 +1,6 @@
 package io.github.u2894638479.kotlinmcui.prop
 
+import io.github.u2894638479.kotlinmcui.container.CleanupFailures
 import io.github.u2894638479.kotlinmcui.container.DslDataStore
 import io.github.u2894638479.kotlinmcui.context.DslExecuteContext
 import io.github.u2894638479.kotlinmcui.context.DslIdContext
@@ -204,6 +205,7 @@ class PropertyLifeScope internal constructor(
      * stale on the very next frame and a live screen had its cleanup run.
      */
     private fun <T : TimedProperty<*>> entry(identity: DslId, create: () -> T): T {
+        if(isSession) dataStore.root.checkOpen("creating a session property")
         @Suppress("UNCHECKED_CAST")
         val stored = (map[identity] ?: create().also { map[identity] = it }) as T
         return stored.refreshed()
@@ -235,22 +237,36 @@ class PropertyLifeScope internal constructor(
 
     internal fun clearOutdated() {
         val frameIndex = dataStore.frameIndex
-        map.values.removeIf {
-            val outdated = it.frameStamp != frameIndex
-            // Only per-entry entries own a scope, so this cancels exactly the stale entry's coroutines.
-            if(outdated) it.onClear()
-            outdated
+        val outdated = map.entries
+            .filter { it.value.frameStamp != frameIndex }
+            .map { it.key to it.value }
+        val failures = CleanupFailures()
+        outdated.forEach { (key, property) ->
+            // Detach before the callback: a reentrant access may create a new entry under the same key,
+            // and it must not be removed by this frame's sweep.
+            if(map[key] === property) map.remove(key)
+            failures.run { property.onClear() }
         }
+        failures.throwIfAny()
     }
 
-    /** Drop every entry, running [TimedProperty.onClear] on each, then cancel the scope they shared. */
+    /**
+     * Drop every entry, running [TimedProperty.onClear] on each, then cancel the scope they shared.
+     *
+     * The entries are detached before any callback runs, every callback runs even when one throws, and
+     * the shared scope is cancelled afterwards. The first failure is rethrown after the drain.
+     */
     internal fun clear() {
-        map.values.forEach { it.onClear() }
+        val entries = map.values.toList()
         map.clear()
+        val scope = sharedScope
+        sharedScope = null
+        val failures = CleanupFailures()
+        entries.forEach { property -> failures.run { property.onClear() } }
         // Of the entries above only a per-entry life cycle owns a scope; the ones released together
         // launch in this one (or, for `session`, in the root's), so this cancel ends their coroutines.
-        sharedScope?.cancel()
-        sharedScope = null
+        failures.run { scope?.cancel() }
+        failures.throwIfAny()
     }
 
     /**

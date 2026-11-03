@@ -50,7 +50,7 @@ parent: Dev
 - 未设置或为 NaN 的缩放 → `undefined scale`
 - 未设置的 Overlay 槽 → `undefined overlays`
 
-宗旨是让误用立刻炸掉，而不是产生一个看起来合理但错误的尺寸。缩放为 0 在 `DslScreen` 的委托构造阶段是真实存在的合法取值，所以判据是 `isNaN` 而不是"等于 0"。
+宗旨是让误用立刻炸掉，而不是产生一个看起来合理但错误的尺寸。判据是 `isNaN`，因为"未初始化"与"合法的非零尺度"是两件事；`DslScaleContext` 不接受 0、负数、NaN 或无穷大，屏在输出准备好之前只推迟读取根的尺度，不会把 0 当成合法占位值。
 
 ## 线程约束
 UI 构建状态只在创建它的那个线程上有效。`DslContext` 在构造时记录 `Thread.currentThread()`，所有槽位的读写都先经过 `checkThread()`，不匹配时报出当前线程与期望线程。

@@ -34,8 +34,7 @@ class DslMouseFocusTest {
     @AfterEach
     fun tearDown() {
         TestRoot.setFocus(null)
-        // Move the page out of the root again: `show` mounts it, and a leftover child would be
-        // navigated into by every later case in the same JVM.
+        // A leftover child would be navigated into by every later case in the same JVM.
         TestBackend.resetPreview()
         TestRuntime.restore(previous)
     }
@@ -51,17 +50,21 @@ class DslMouseFocusTest {
     @Test
     fun `a press moves the focus to what is under the pointer`() {
         val holder = TestBackend.create("mouse focus") { EditableText(stringProp = editable("abc"), id = "box") }
-        holder.show()
-        // One frame, so the control has its rect and the root holds the page: the hit test walks
-        // the root's children, not the screen.
+        // One frame gives the control its rect; then mount the built screen so the hit test walks the
+        // root's children, not the screen.
         TestBackend.renderFrame(holder.dslScreen)
         val target = holder.dslScreen.children[0]
         val rect = target.rect
         val at = Position(rect.left + 1.px, rect.top + 1.px)
-        assertNull(TestRoot.focused, "the press is what focuses, so nothing is focused yet")
+        val child = TestRoot.children.collect(holder.dslScreen)
+        try {
+            assertNull(TestRoot.focused, "the press is what focuses, so nothing is focused yet")
 
-        context(KeyModifiers(), at) { TestRoot.mouseDown(MouseButton.LEFT) }
+            context(KeyModifiers(), at) { TestRoot.mouseDown(MouseButton.LEFT) }
 
-        assertEquals(target.identity, TestRoot.focused, "the press must move the focus to it")
+            assertEquals(target.identity, TestRoot.focused, "the press must move the focus to it")
+        } finally {
+            TestRoot.children.remove(child)
+        }
     }
 }

@@ -87,12 +87,23 @@ class RootPostTest {
     }
 
     @Test
-    fun `a post after close never runs its block`() {
+    fun `a post after close never runs its block on either branch`() {
         root.close()
 
-        var executed = false
-        root.post { executed = true }
+        var dispatched = false
+        root.post { dispatched = true }
+        assertFalse(dispatched, "a queued callback outliving its root would touch a closed tree")
 
-        assertFalse(executed, "a queued callback outliving its root would touch a closed tree")
+        var inline = false
+        executor.submit {
+            onSessionThread.set(true)
+            try {
+                root.post { inline = true }
+            } finally {
+                onSessionThread.set(false)
+            }
+        }.get()
+
+        assertFalse(inline, "the inline branch must check the same closed state")
     }
 }

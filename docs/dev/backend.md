@@ -60,9 +60,10 @@ val root = DslRoot(input, renderer, screenFactory, rootUtils)
 
 - `renderer` 可空：为空表示这个根不绘制（连字体也没有）。需要绘制的组件会在使用处响亮失败。无 renderer 的 root 仍须显式设置 `root.scale`，没有单位尺度回退。
 - **根不负责渲染**。每帧后端先写 `root.rect` 和 `root.scale`，然后在 `context(renderer, 参数, root.input.mouse)` 里调用 `root.component.render()`。首次构建前必须初始化尺度；顺序是契约，渲染期会把 `rect` 复制到每个已挂载的屏。完整规则见[输出坐标与尺度](render-scale)。
-- 挂载由 `root.children.collect(screen)` 完成，并且**每次 collect 都会把 `root.state` 盖到该屏的 store 上**；`remove` 不清章（隐藏不是销毁）。
-- 同一进程里有多个后端时，各建各的根，互不可见——框架里没有"进程根"这个概念。
-- **拆除门**：`root.close()`（幂等）让"继续用这个根"变成响亮失败——挂载、卸载、`component.render()`、`setFocus` 都会抛，晚到的一帧因此不会画进一个没人看的根。它**不**负责停你的定时器/执行器/录制器：顺序是**先 `close()`，再停你自己的驱动**。`root.isClosed` 报告状态。
+- **屏的一生只属于创建它的那个根**。`root.children.collect(screen)` 只接受该根工厂创建、且尚未关闭的 `DslScreen`；跨根挂载、同一屏同时挂载两次、挂载已关闭的屏都会在改动子列表之前失败。框架 Overlay 走同一条挂载路径。`remove` 只是隐藏，不释放屏，也不改变归属；同一个根可以在屏仍打开时再次挂载它。根的子节点句柄不能 `change` 成别的组件，挂载检查没有旁路。
+- 同一进程里有多个后端时，各建各的根，互不可见——框架里没有"进程根"这个概念。焦点、悬停、IME 与 session 也都是每根一份。
+- **拆除门**：`root.close()`（幂等）让"继续用这个根"变成响亮失败——访问/挂载/卸载子节点、`component.render()`、`setFocus`、创建新屏都会抛，晚到的一帧因此不会画进一个没人看的根。它关闭该根创建过的所有屏，包括当前隐藏的屏，释放它们的 `stable`/`local` 状态并取消根 session；**批量关根不调用每屏的 `onClose`**，关闭后也不再补发导航。它**不**负责停你的定时器/执行器/录制器：顺序是**先 `close()`，再停你自己的驱动**。`root.isClosed` 报告状态。
+- `post` 在根关闭后两条分支都不执行：同线程分支先检查状态，异线程分支在 `sessionScope` 中被取消，且执行前再检查一次。
 
 ## 预览
 预览是工具，不是进程事实：`DslPreview.start(root)`，**显式调用**，画进你给的那个根。平台发布不会再顺带触发它。
@@ -108,7 +109,7 @@ showScreen(title) { /* DSL */ }
 root.screenFactory.create(title) { /* DSL */ }.show()
 ```
 
-`create()` 构造 `DslDataStore(utils, root, …)`，其中又构造 `DslScreen`。**`create()` 必须无副作用**：根会惰性地调用一次 `create("Dsl Overlay") { ... }` 来建立 Overlay 层，并且**只取其中的 `dslScreen`、从不 `show()`**。如果 `create()` 顺手做了注册、着色器初始化之类的可见副作用，就会在无人察觉的情况下被执行一次。
+`create()` 构造 `DslDataStore(utils, root, …)`，其中又构造 `DslScreen`；这个 store 从此归该根所有，即使以后一直隐藏。**`create()` 不能有后端可见的副作用**：根会惰性地调用一次 `create("Dsl Overlay") { ... }` 来建立 Overlay 层，并且**只取其中的 `dslScreen`、从不 `show()`**。如果 `create()` 顺手做了注册、着色器初始化之类的可见副作用，就会在无人察觉的情况下被执行一次。内部把 store 记入根的归属表不算后端副作用，后端无需自己做。
 
 每帧后端要做两件事：
 
@@ -122,7 +123,9 @@ root.screenFactory.create(title) { /* DSL */ }.show()
 
 根节点的 `mouseDown` 会先根据命中结果转移焦点，然后**仍然**把事件向下传递——点击既是焦点操作也是普通事件。
 
-关闭的唯一出口是 `dataStore.onClose`。不要在这个回调里再调 `dslScreen.close()`，那会造成递归。
+屏的终止路径是 `dslScreen.close()`，DSL 的 `closeScreen()` 走同一个入口。它先清空 `stable`/`local` 的每个条目并取消各自的作用域，再调用 `dataStore.onClose()`；即使某个清理回调抛错，剩余清理和 `onClose` 仍会执行，首个异常原样抛出、后续异常作为 suppressed 附上。关闭是幂等的：`onClose` 最多一次，在清理中重入关闭也不会重复通知。关闭后 `build()`/`render()` 失败，之后不会再创建属性。
+
+`root.close()` 批量释放它创建过的所有屏时使用“只清状态、不导航”的内部关闭：不会调用任何屏的 `onClose`。如果屏对应的界面确实要关闭，由后端自己的界面生命周期调用 `dslScreen.close()`；根已经关闭后再调用它不会补发导航。
 
 `dataStore.pauseGame` 默认为 `true`，是否使用由后端决定。
 

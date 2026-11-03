@@ -29,7 +29,7 @@ val root get() = ctx.dataStore.root
 context(ctx: DslDataStoreContext)
 val screenTitle get() = dataStore.title
 
-/** Stable property scope — persists across frames while accessed each frame. */
+/** Stable property scope — persists across frames until its screen closes; it is not swept per frame. */
 context(ctx: DslDataStoreContext)
 val stable get() = dataStore.stableLifeScope
 
