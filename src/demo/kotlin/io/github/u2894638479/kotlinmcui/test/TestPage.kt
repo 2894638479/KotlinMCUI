@@ -19,6 +19,7 @@ fun TestPage(): DslChild = Row {
             "scroll" to { TestScrollPage() },
             "text" to { TestTextPage() },
             "slider" to { TestSliderPage() },
+            "multitouch" to { TestMultiPointerPage() },
             "id" to { TestIdPage() },
             "image" to { TestImagePage() },
             "translation" to { TestTranslationPage() },

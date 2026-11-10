@@ -6,6 +6,7 @@
     "kotlinmcui.text": "Text",
     "kotlinmcui.image": "Image",
     "kotlinmcui.scroll": "Scroll",
+    "kotlinmcui.multitouch": "Multi-pointer input",
     "kotlinmcui.slider": "Slider",
     "kotlinmcui.translation": "translation",
     "kotlinmcui.id": "ID",
