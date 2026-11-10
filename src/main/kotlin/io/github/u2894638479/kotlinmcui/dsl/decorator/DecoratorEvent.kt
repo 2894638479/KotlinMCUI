@@ -6,11 +6,16 @@
  * for both rendering and input.
  */
 package io.github.u2894638479.kotlinmcui.dsl.decorator
+import io.github.u2894638479.kotlinmcui.prop.getValue
+
 
 import io.github.u2894638479.kotlinmcui.backend.DslRootRenderer
 import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.component.FocusSource
 import io.github.u2894638479.kotlinmcui.component.isFocused
+import io.github.u2894638479.kotlinmcui.component.isHovered
+import io.github.u2894638479.kotlinmcui.component.mapFinite
+import io.github.u2894638479.kotlinmcui.component.relativeTransform
 import io.github.u2894638479.kotlinmcui.context.DslContext
 import io.github.u2894638479.kotlinmcui.context.DslExecuteContext
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
@@ -19,7 +24,7 @@ import io.github.u2894638479.kotlinmcui.dsl.executeContext
 import io.github.u2894638479.kotlinmcui.dsl.local
 import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.rect.contains
@@ -29,30 +34,59 @@ import java.nio.file.Path
 
 context(ctx: DslContext)
 fun DslChild.clickable(enabled:Boolean = true, block: context(DslExecuteContext) CoroutineScope.()->Unit)
-= change { if(!enabled) it else object : DslComponent by it {
+= change { object : DslComponent by it {
     val coroutineScope = local.coroutineScope
     fun click() {
         root.rootUtils.playButtonSound()
         block(DslExecuteContext(),coroutineScope)
     }
 
-    override val focusable get() = true
+    override val focusable get() = enabled
+    override val highlightable get() = enabled
+    val touch by local { TouchClick() }
 
-    context(eventModifier: KeyModifiers, mouse: Position)
-    override fun mouseDown(mouseButton: MouseButton): Boolean {
-        if(it.mouseDown(mouseButton)) return true
-        // Only the primary button activates; other buttons stay available to
-        // whatever is behind this component.
-        if(mouseButton != MouseButton.LEFT) return false
-        if(mouse !in instance.rect) return false
-        click()
-        return true
+    fun checkTouchPosition(position: Position) {
+        val point = instance.relativeTransform(root.component)?.mapFinite(position)
+        if (point == null || touch.origin?.distanceTo(point)?.raw?.let { it > 8 * root.scale } != false) touch.valid = false
+    }
+
+    override fun onPointer(event: PointerEvent): PointerResult {
+        val ending = event.id == touch.id && (event is PointerEvent.Cancel || event is PointerEvent.Up && event.buttons.isEmpty())
+        try {
+            val delegated = it.onPointer(event)
+            if (delegated != PointerResult.IGNORED) return delegated
+            if (!enabled) { touch.valid = false; return PointerResult.IGNORED }
+            return when (event) {
+                is PointerEvent.Down -> {
+                    if (touch.id != null) PointerResult.HANDLED
+                    else if (event.button != PointerButton.PRIMARY || event.position !in instance.rect) PointerResult.IGNORED
+                    else if (event.kind != PointerKind.TOUCH) { click(); PointerResult.HANDLED }
+                    else {
+                        touch.id = event.id
+                        touch.origin = instance.relativeTransform(root.component)?.mapFinite(event.position)
+                        touch.valid = true
+                        PointerResult.TRACK
+                    }
+                }
+                is PointerEvent.Move -> {
+                    if (event.id == touch.id) {
+                        checkTouchPosition(event.position)
+                    }
+                    PointerResult.IGNORED
+                }
+                is PointerEvent.Up -> {
+                    if (event.id == touch.id) checkTouchPosition(event.position)
+                    if (ending && touch.valid) { click(); PointerResult.HANDLED } else PointerResult.IGNORED
+                }
+                else -> PointerResult.IGNORED
+            }
+        } finally { if (ending) { touch.id = null; touch.origin = null; touch.valid = false } }
     }
 
     context(eventModifier: KeyModifiers)
     override fun keyDown(key: Key, scanCode: Int): Boolean {
         if(it.keyDown(key, scanCode)) return true
-        if(key == Key.ENTER && instance.isFocused) {
+        if(enabled && key == Key.ENTER && instance.isFocused) {
             click()
             return true
         }
@@ -66,9 +100,9 @@ fun DslChild.onHovered(
 ) = change {
     object : DslComponent by it {
         val coroutineScope = local.coroutineScope
-        override fun globalHoverChanged(newHover: DslId?) {
-            it.globalHoverChanged(newHover)
-            action(executeContext,coroutineScope,instance.identity == newHover)
+        override fun globalHoverChanged(pointerId: PointerId, newHover: DslId?) {
+            it.globalHoverChanged(pointerId, newHover)
+            action(executeContext,coroutineScope,instance.isHovered)
         }
     }
 }
@@ -113,8 +147,8 @@ fun DslChild.onHoverChanged(
 ) = change {
     object: DslComponent by it {
         val coroutineScope = local.coroutineScope
-        override fun globalHoverChanged(newHover: DslId?) {
-            it.globalHoverChanged(newHover)
+        override fun globalHoverChanged(pointerId: PointerId, newHover: DslId?) {
+            it.globalHoverChanged(pointerId, newHover)
             action(executeContext,coroutineScope,newHover)
         }
     }
@@ -145,34 +179,31 @@ fun DslChild.onFilesDropped(action:context(DslExecuteContext) CoroutineScope.(Ar
 context(ctx: DslContext)
 fun DslChild.scissor() = change {
     object:DslComponent by it {
-        // Only the press is gated by the clip. Moves and the release are delegated
-        // untouched: a drag that starts inside the clip has to continue outside it, and
-        // above all it has to *end* there — a swallowed release leaves the component that
-        // owns the drag with its dragging state set forever.
-        context(eventModifier: KeyModifiers, mouse: Position)
-        override fun mouseDown(mouseButton: MouseButton) = mouse in instance.rect && it.mouseDown(mouseButton)
+        override fun visitInput(visitor: io.github.u2894638479.kotlinmcui.component.InputTraversal) =
+            visitor.withClip(instance.rect) { it.visitInput(visitor) }
 
-        context(mouse: Position)
-        override fun dropFiles(files: Array<Path>) = mouse in instance.rect && it.dropFiles(files)
-
-        context(mouse: Position)
-        override fun mouseScrollHorizontal(amount: Double): Double {
-            if(mouse !in instance.rect) return amount
-            return it.mouseScrollHorizontal(amount)
-        }
-
-        context(mouse: Position)
-        override fun mouseScrollVertical(amount: Double): Double {
-            if(mouse !in instance.rect) return amount
-            return it.mouseScrollVertical(amount)
-        }
-
-        override fun <T> testHit(mouse: Position, get: (DslComponent) -> T?): T? {
-            if(mouse !in instance.rect) return null
-            return it.testHit(mouse,get)
-        }
-
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> render() = backend.withScissor(instance.rect) { it.render() }
     }
 }
+private class TouchClick {
+    var id: PointerId? = null
+    var origin: Position? = null
+    var valid = false
+}
+
+/** Blocks new pointer, wheel and file-drop input and provides a pointing anchor for a modal surface. */
+context(ctx: DslContext)
+fun DslChild.modalBarrier() = change { inner -> object : DslComponent by inner {
+    override val highlightable get() = true
+    override fun onPointer(event: PointerEvent) = when (event) {
+        is PointerEvent.Down, is PointerEvent.Move -> PointerResult.HANDLED
+        else -> inner.onPointer(event)
+    }
+    context(mouse: Position)
+    override fun mouseScrollVertical(amount: Double) = 0.0
+    context(mouse: Position)
+    override fun mouseScrollHorizontal(amount: Double) = 0.0
+    context(mouse: Position)
+    override fun dropFiles(files: Array<Path>) = true
+} }

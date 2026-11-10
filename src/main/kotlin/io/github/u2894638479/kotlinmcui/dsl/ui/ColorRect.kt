@@ -14,7 +14,7 @@ import io.github.u2894638479.kotlinmcui.modifier.Modifier
 context(ctx: DslContext)
 fun ColorRect(modifier: Modifier = Modifier, color: Color, id:Any) = collect(
     object : DslComponent by DslComponentImpl(newChildId(id), modifier,ctx) {
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> render() {
             backend.fillRect(instance.rect, color)
         }

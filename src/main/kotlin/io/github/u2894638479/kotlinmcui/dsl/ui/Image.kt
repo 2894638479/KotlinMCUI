@@ -25,7 +25,7 @@ fun Image(
     id:Any
 ) = collect(object : DslComponent by DslComponentImpl(newChildId(id), modifier,ctx) {
     val color = Color.WHITE.mixed
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         strategy.render(instance.rect, image, color)
         if (instance.isHighlighted) {

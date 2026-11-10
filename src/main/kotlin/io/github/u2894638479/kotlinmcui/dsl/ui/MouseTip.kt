@@ -11,4 +11,6 @@ fun MouseTip(
     modifier: Modifier = Modifier,
     id: Any? = null,
     function: DslFunction
-) = Overlay(modifier, OverlayAlign.ToPoint(root.input.mouse), id, function)
+) = root.pointerRouter.pointingPosition?.let { position ->
+    Overlay(modifier, OverlayAlign.ToPoint(position), id, function)
+}

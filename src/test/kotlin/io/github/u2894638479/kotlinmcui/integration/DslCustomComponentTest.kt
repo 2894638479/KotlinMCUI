@@ -13,7 +13,7 @@ import io.github.u2894638479.kotlinmcui.dsl.ui.Box
 import io.github.u2894638479.kotlinmcui.dsl.ui.Scope
 import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.math.Measure.Companion.max
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.align.Align
@@ -34,11 +34,10 @@ private fun ClickableSpacer(modifier: Modifier = Modifier, id: Any, onClick: () 
         object : DslComponent by it {
             override val focusable get() = true
 
-            context(eventModifier: KeyModifiers, mouse: Position)
-            override fun mouseDown(mouseButton: MouseButton): Boolean {
-                if (mouseButton != MouseButton.LEFT) return it.mouseDown(mouseButton)
+            override fun onPointer(event: PointerEvent): PointerResult {
+                if (event !is PointerEvent.Down || event.button != PointerButton.PRIMARY) return it.onPointer(event)
                 onClick()
-                return true
+                return PointerResult.HANDLED
             }
         }
     }
@@ -53,12 +52,11 @@ private fun CountingSpacer(modifier: Modifier = Modifier, id: Any, counter: Coun
         object : DslComponent by it {
             var clicks by local { 0 }
 
-            context(eventModifier: KeyModifiers, mouse: Position)
-            override fun mouseDown(mouseButton: MouseButton): Boolean {
-                if (mouseButton != MouseButton.LEFT) return it.mouseDown(mouseButton)
+            override fun onPointer(event: PointerEvent): PointerResult {
+                if (event !is PointerEvent.Down || event.button != PointerButton.PRIMARY) return it.onPointer(event)
                 clicks += 1
                 counter.value = clicks
-                return true
+                return PointerResult.HANDLED
             }
         }
     }
@@ -107,12 +105,12 @@ class DslCustomComponentTest {
 
         val inside = Position(child.rect.left + 1.px, child.rect.top + 1.px)
         context(KeyModifiers(), inside) {
-            assertTrue(child.mouseDown(MouseButton.LEFT), "the override must handle the event")
+            assertTrue(child.pointerDown(PointerButton.PRIMARY), "the override must handle the event")
         }
         assertTrue(clicked)
 
         context(KeyModifiers(), inside) {
-            assertFalse(child.mouseDown(MouseButton.RIGHT), "the delegate must still see other buttons")
+            assertFalse(child.pointerDown(PointerButton.SECONDARY), "the delegate must still see other buttons")
         }
     }
 
@@ -124,14 +122,14 @@ class DslCustomComponentTest {
         }
         val inside = Position(screen.children.single().rect.left + 1.px, screen.children.single().rect.top + 1.px)
         context(KeyModifiers(), inside) {
-            assertTrue(screen.children.single().mouseDown(MouseButton.LEFT))
+            assertTrue(screen.children.single().pointerDown(PointerButton.PRIMARY))
         }
         assertEquals(1, counter.value)
 
         // The component object is rebuilt every frame; its state must not be.
         TestBackend.renderFrame(screen)
         context(KeyModifiers(), inside) {
-            assertTrue(screen.children.single().mouseDown(MouseButton.LEFT))
+            assertTrue(screen.children.single().pointerDown(PointerButton.PRIMARY))
         }
         assertEquals(2, counter.value, "state declared inside the component must survive a frame")
     }

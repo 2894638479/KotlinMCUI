@@ -46,7 +46,7 @@ private val polygonPalette = arrayOf(Color.RED, Color.GREEN, Color.BLUE, Color.W
 context(ctx: DslContext)
 private fun Polygon(modifier: Modifier, id: Any, sides: Int) = Spacer(modifier, id).change {
     object : DslComponent by it {
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> render() {
             val rect = instance.rect
             val centerX = (rect.left + rect.right) / 2

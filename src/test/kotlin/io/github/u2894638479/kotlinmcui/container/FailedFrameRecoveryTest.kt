@@ -185,7 +185,7 @@ class FailedFrameRecoveryTest {
         var fail = false
         val marker = IllegalStateException("tooltip failed")
         val body: DslFunction = {
-            Spacer(Modifier.size(20.px, 20.px), "stable").tooltip {
+            Spacer(Modifier.size(20.px, 20.px), "stable").change { inner -> object : DslComponent by inner { override val focusable get() = true } }.tooltip {
                 if(fail) throw marker
                 Spacer(Modifier.size(5.px, 5.px), "tip")
             }
@@ -251,7 +251,7 @@ class FailedFrameRecoveryTest {
             counter.value += 1
             Spacer(Modifier.size(10.px, 10.px), "stable").change {
                 object : DslComponent by it {
-                    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+                    context(backend: DslRootRenderer<RP>, renderParam: RP)
                     override fun <RP> render() {
                         if(fail) throw marker
                         it.render()

@@ -4,7 +4,7 @@ import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
 import io.github.u2894638479.kotlinmcui.integration.TestRoot
 import io.github.u2894638479.kotlinmcui.dsl.ui.EditableText
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.prop.StableRW
@@ -60,7 +60,7 @@ class DslMouseFocusTest {
         try {
             assertNull(TestRoot.focused, "the press is what focuses, so nothing is focused yet")
 
-            context(KeyModifiers(), at) { TestRoot.mouseDown(MouseButton.LEFT) }
+            context(KeyModifiers(), at) { TestRoot.pointerDown(PointerButton.PRIMARY) }
 
             assertEquals(target.identity, TestRoot.focused, "the press must move the focus to it")
         } finally {

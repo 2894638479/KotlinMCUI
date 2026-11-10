@@ -61,12 +61,12 @@ val entryOverlay = installEntryOverlays(root) // 在挂载任何页面之前
 
 - `renderer` 可空：为空表示这个根不绘制（连字体也没有）。需要绘制的组件会在使用处响亮失败。无 renderer 的 root 仍须显式设置 `root.scale`，没有单位尺度回退。
 - **根是通用树容器，初始 `children` 为空**。它不引用入口 UI；需要入口 Overlay 的后端在创建根后、挂载页面之前调用 `installEntryOverlays(root)`。不调用也能正常建根和挂页面，只是没有入口 Overlay（包括 `DebugOverlay`）。安装器验证空树、打开状态与工厂后才创建 Screen，重复或乱序安装不会产生半截状态；返回的句柄用于卸载，语义见[入口](entry)。
-- **根不负责渲染**。每帧后端先写 `root.rect` 和 `root.scale`，然后在 `context(renderer, 参数, root.input.mouse)` 里调用 `root.component.render()`。首次构建前必须初始化尺度；顺序是契约，渲染期会把 `rect` 复制到每个已挂载的屏。完整规则见[输出坐标与尺度](render-scale)。
+- **根不负责渲染**。每帧后端先写 `root.rect` 和 `root.scale`，然后在 `context(renderer, 参数)` 里调用 `root.component.render()`。首次构建前必须初始化尺度；顺序是契约，渲染期会把 `rect` 复制到每个已挂载的屏。完整规则见[输出坐标与尺度](render-scale)。
 - **屏的一生只属于创建它的那个根**。`root.children.collect(screen)` 只接受该根工厂创建、且尚未关闭的 `DslScreen`；跨根挂载、同一屏同时挂载两次、挂载已关闭的屏都会在改动子列表之前失败。入口 Overlay 由安装器经同一条公开挂载路径加入。`remove` 只是隐藏，不释放屏，也不改变归属；同一个根可以在屏仍打开时再次挂载它。根的子节点句柄不能 `change` 成别的组件，挂载检查没有旁路。
 - 同一进程里有多个后端时，各建各的根，互不可见——框架里没有"进程根"这个概念。焦点、悬停、IME 与 session 也都是每根一份。
 - **拆除门**：`root.close()`（幂等）让"继续用这个根"变成响亮失败——访问/挂载/卸载子节点、`component.render()`、`setFocus`、创建新屏、处理键盘与指针按下、派发 IME 都会抛，晚到的一帧或输入因此不会改到一个没人看的根。它关闭该根仍拥有的所有屏，包括当前隐藏的屏，释放它们的 `stable`/`local` 状态并取消根 session；**批量关根不调用每屏的 `onClose`**，关闭后也不再补发导航。已经自行关闭的屏在终止释放完成时就从归属表移除，根不会再次关闭它。它**不**负责停你的定时器/执行器/录制器：顺序是**先 `close()`，再停你自己的驱动**。`root.isClosed` 报告状态。
 - `post` 在根关闭后两条分支都不执行：同线程分支先检查状态，异线程分支在 `sessionScope` 中被取消，且执行前再检查一次。
-- **原生失焦须调用 `root.cancelPointers()`**。核心按按钮记录拖拽的释放归属，并在屏幕隐藏、关闭或成功重建后目标消失时取消；平台失焦只有后端能观察。取消不等同于松开，不触发激活、值变化或音效。已有后端需要接入此门，本轮核心修改不代表已完成平台适配。
+- **原生失焦须取消每个活跃身份**。逐个提交 `root.dispatchPointer(PointerEvent.Cancel(id))`，不能伪造 Up；原生表面捕获的丢失同样处理。
 
 ## 预览
 预览是工具，不是进程事实：`DslPreview.start(root)`，**显式调用**，画进你给的那个根。平台发布不会再顺带触发它。
@@ -93,7 +93,7 @@ fun renderTriangles(vertices: MeasureArray, colors: ColorArray, image: ImageHold
 
 由此带来几条必须遵守的契约：
 
-- **坐标空间统一**：无额外几何变换时，`Measure`、`Position`、`Rect`、`DslRootInput.mouse`、根节点的 `rect` 处于同一输出像素空间，原点左上、Y 轴向下。`root.scale` 提供默认 `.scaled` / `.unscaled` 换算尺度，不再由 renderer 提供，也不能被重复乘到已计算的绘制坐标上。
+- **坐标空间统一**：无额外几何变换时，`Measure`、`Position`、`Rect`、`PointerEvent.position`、根节点的 `rect` 处于同一输出像素空间，原点左上、Y 轴向下。`root.scale` 提供默认 `.scaled` / `.unscaled` 换算尺度，不再由 renderer 提供，也不能被重复乘到已计算的绘制坐标上。
 - **UV 处于图像像素空间，且允许越界**。平铺（repeat）与九宫格策略依赖越界 UV 加纹理环绕模式，后端**不得**在这里做钳制。
 - **`root.scale` 在同一渲染帧内保持稳定**，后端可在下一帧前更新。组件持有的局部 `scale` 是声明时的快照；`withScale` 替换它并在退出时恢复，不是几何变换。所有尺度必须有限且大于零。
 - **`withScissor` 按进入时的局部矩形精确求交，`withTransform` 嵌套复合**。矩形按当前局部坐标解释；进入时快照四边与完整局部到输出变换，映射四个角后与已有输出裁剪求精确交集，包围盒只可用于轴对齐加速。空/无效矩形、奇异变换与跨视平面失败关闭，且 `block` 仍执行一次；两个作用域都在 `finally` 恢复并原样传播异常，录制型后端即使 `block` 抛出也必须保持配对的 push/pop 与绘制时状态。完整契约见[裁剪与变换作用域](render-clip)。裁剪是**提交期**的栅格状态：后端进入/退出裁剪作用域前必须把自己排队的顶点先交出去，否则那些顶点会被错误的区域裁掉。变换不是提交期状态——顶点在绘制时就已经烤进了矩阵。
@@ -117,14 +117,14 @@ root.screenFactory.create(title) { /* DSL */ }.show()
 每帧后端要做两件事：
 
 1. 把 `root.rect` 设为整屏尺寸；
-2. 在 `context(renderer, renderParam, root.input.mouse)` 里调用 `root.component.render()`，并在帧末把自己排队的顶点提交出去。
+2. 在 `context(renderer, renderParam)` 里调用 `root.component.render()`，并在帧末把自己排队的顶点提交出去。
 
 `root.component.render()` 会把整屏矩形分发给 Overlay 层子节点，然后按逆序渲染。它内部会重算悬停状态，所以**输入与渲染不需要各自维护一套坐标判定**。
 
 ### 输入由后端采集
-框架不采集输入。后端必须在平台回调里转发到根节点对应的方法：`keyDown` / `keyUp` / `mouseDown` / `mouseUp` / `mouseMove` / `mouseScrollVertical` / `mouseScrollHorizontal` / `charTyped` / `dropFiles` / `globalPreedit`。修饰键由后端从平台位掩码填充，框架内部不做推导。
+框架不采集原生输入。后端调用 Root 的 `dispatchPointer`、`dispatchKeyDown/Up`、`dispatchCharTyped`、`dispatchPreedit`、`dispatchScrollVertical/Horizontal` 和 `dispatchDropFiles`，不经 root.component 广播。键盘修饰键参数必填；按钮变化后的完整快照与压力由后端正规化。详见[多点输入](multitouch)。
 
-根节点的 `mouseDown` 会先根据命中结果转移焦点，然后**仍然**把事件向下传递——点击既是焦点操作也是普通事件。
+指针接受路径决定焦点：鼠标/PEN主键接受后取最近可聚焦祖先，TOUCH 点击确认或可聚焦控件认领后取焦点；父滚动不抢子控件焦点。
 
 屏的终止路径是 `dslScreen.close()`，DSL 的 `closeScreen()` 走同一个入口。它先清空 `stable`/`local` 的每个条目并取消各自的作用域，再调用 `dataStore.onClose()`；即使某个清理回调抛错，剩余清理和 `onClose` 仍会执行，首个异常原样抛出、后续异常作为 suppressed 附上。关闭是终态的：`isClosed` 在清理开始后即为真，重入关闭不会重复通知，清理或导航回调抛错也不会留下归属；终止释放完成时屏从根的归属表移除。仍打开但隐藏的屏继续归创建它的根所有，直到 `root.close()`。关闭后 `build()`/`render()` 失败，之后不会再创建属性。
 
@@ -158,7 +158,7 @@ UI 构建状态是线程受限的：`DslContext` 记录创建它的线程，所�
 **写 `local` / `stable` 只允许发生在该根的渲染线程上；从别处改，走 `DslRoot.post`。** 那两个存储是普通映射、不是并发容器，跨线程写就是数据竞态——`post` 只是把块交给根线程，并不把错误的写法变安全。`DslRootUtils.isOnSessionThread` 回答"我是不是已经在那个线程上"，`post(block)` 已经在则**内联执行**（否则会等自己），否则投到 `sessionScope`；两条路径都**不吞异常**。跨线程投递除调度器队列外**没有顺序保证**，不要拿它和帧循环排顺序。`post` 与 `sessionScope` 都不是接口成员——接口只有后端必须提供的两个事实。
 
 ## 写一个最小后端
-必须实现的成员分布大致是：渲染接口十余个（缩放、四个图元重载、原版风格的按钮/槽位/容器/提示底纹/物品/默认背景、裁剪、变换、取字体）、输入接口四个、元数据五个、平台工具四五个、根工具七八个、以及 Screen 工厂一个。
+必须实现的成员分布大致是：渲染接口十余个（缩放、四个图元重载、原版风格的按钮/槽位/容器/提示底纹/物品/默认背景、裁剪、变换、取字体）、输入状态接口两个、元数据五个、平台工具四五个、根工具七八个、以及 Screen 工厂一个。
 
 最低限度可以这样：
 
@@ -173,7 +173,6 @@ UI 构建状态是线程受限的：`DslContext` 记录创建它的线程，所�
 ## 未使用的接口成员
 "框架没有调用"与"没有消费者"是两件事，这条清单按后者才成立：
 
-- `isMouseDown` 的裸索引入口**不是死成员**：`isMouseDown(button: MouseButton)` 的默认实现就委托给它，而枚举重载被框架每帧调用做拖动对账（见[颜色](color)）。
 - `reloadLocalImage` **不是死成员**：它是公开的用户 API，`docs/components/image.md` 明确教用户在本地文件变化后刷新缓存。DSL 层有一个同名的、要求 `DslExecuteContext` 的包装，就是给用户的事件处理器用的入口；平台层的这个方法没有框架内部调用点，但框架不调用不等于没有消费者。
 - `localImage` / `remoteImage` / `translate` 在**帧线程**上调用，**不允许等待 io**（读文件、解码、开 socket、等待被这类工作持有的锁）。非 suspend 的函数本来就隐含这个承诺，而 window / web 两个实现都做成了同步 `ImageIO.read`——所以这条写进了接口注释。正确做法是先把工作丢给别的 dispatcher，这一帧返回 `empty`。
 - `remoteImage` / `reloadRemoteImage` **没有默认实现**：没有 http 能力的后端也要给出实现——返回 `empty` / 空操作即可（页面照常渲染，网络图片不显示），**不要抛**。加一个默认实现会让"所有后端都必须有 http"或"所有后端都可以不管网络图片"这两种隐含契约二选一，所以交给实现方决定。

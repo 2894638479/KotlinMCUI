@@ -1,5 +1,6 @@
 package io.github.u2894638479.kotlinmcui.container
 
+import io.github.u2894638479.kotlinmcui.container.DslChild.Companion.collectPrepared
 import io.github.u2894638479.kotlinmcui.backend.DslRootInput
 import io.github.u2894638479.kotlinmcui.backend.DslRootRenderer
 import io.github.u2894638479.kotlinmcui.backend.DslRootScreenFactory
@@ -8,10 +9,14 @@ import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.component.FocusSource
 import io.github.u2894638479.kotlinmcui.context.checkedScale
 import io.github.u2894638479.kotlinmcui.identity.DslId
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
+import io.github.u2894638479.kotlinmcui.component.*
+import io.github.u2894638479.kotlinmcui.math.Position
+import java.nio.file.Path
 import io.github.u2894638479.kotlinmcui.math.ColorArray
 import io.github.u2894638479.kotlinmcui.math.MeasureArray
 import io.github.u2894638479.kotlinmcui.math.rect.MutRect
+import io.github.u2894638479.kotlinmcui.math.rect.transformedMaxBound
 import io.github.u2894638479.kotlinmcui.prop.PropertyFrameClock
 import io.github.u2894638479.kotlinmcui.prop.PropertyLifeScope
 import kotlinx.coroutines.CoroutineScope
@@ -19,14 +24,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
-
-/** One captured pointer interaction: the stable target, the old object used only to cancel it, and its screen. */
-internal class PointerOwner(
-    val identity: DslId,
-    val component: DslComponent,
-    val screen: DslScreen,
-    val button: MouseButton,
-)
 
 /**
  * One root: the state, the viewport and the children that belong to it.
@@ -83,8 +80,8 @@ class DslRoot(
      * has to break the cycle between the state and the tree it belongs to.
      */
     internal val state: DslRootState = DslRootState(
-        onFocusChanged = { focus, source -> rootComponent.globalFocusChanged(focus, source) },
-        onHoverChanged = { hovered -> rootComponent.globalHoverChanged(hovered) },
+        onFocusChanged = { focus, source -> routerFocusChanged(focus, source) },
+        onHoverChanged = { id, hovered -> broadcast { it.globalHoverChanged(id, hovered) } },
         onNarrate = { text -> rootUtils.narrate(text) },
     )
 
@@ -151,11 +148,14 @@ class DslRoot(
         rendering = true
         // One timestamp for the whole root frame: every screen mounted here reads the same instant.
         propertyClock.beginRootFrame()
-        try {
-            block()
-        } finally {
+        var failure: Throwable? = null
+        try { block() } catch (error: Throwable) { failure = error; throw error }
+        finally {
             propertyClock.endRootFrame()
             rendering = false
+            try { drainDeferred() } catch (cleanup: Throwable) {
+                if (failure == null) throw cleanup else failure.addSuppressed(cleanup)
+            }
         }
     }
     /**
@@ -179,6 +179,7 @@ class DslRoot(
 
     private val lifecycleLock = Any()
     @Volatile private var closed = false
+    private val closeFinished = java.util.concurrent.CompletableFuture<Unit>()
 
     /**
      * Every store this root has created and not yet released, mounted or not.
@@ -210,30 +211,59 @@ class DslRoot(
      * closed, including hidden screens; that release does not call the backend's per-screen
      * navigation callback. Screens that already closed themselves
      * left the ownership set when their release finished, so they are not closed again. The root
-     * claims the closed transition once under [lifecycleLock], but cleanup runs on the caller's thread
-     * and does not wait for a frame. Calling it twice is fine.
+     * claims the terminal transition once under the lifecycle lock. Cleanup runs on the session
+     * dispatcher; callers on another thread wait without holding that lock. Callback requests defer
+     * cleanup until the current routing/build boundary has unwound.
      */
     fun close() {
-        val screens: List<DslDataStore>
-        val pointers: List<PointerOwner>
-        synchronized(lifecycleLock) {
-            if(closed) return
-            closed = true
-            screens = createdScreens.toList()
-            createdScreens.clear()
-            mountedScreens.clear()
-            rootChildGroup = null
-            pointers = takeAllPointers()
+        val claimed = synchronized(lifecycleLock) {
+            if (closed) false else { closed = true; true }
+        }
+        if (claimed) try { onSessionThread {
+            afterRouting {
+                try { finishClose(); closeFinished.complete(Unit) }
+                catch (failure: Throwable) { closeFinished.completeExceptionally(failure); throw failure }
+            }
+        } } catch (failure: Throwable) { closeFinished.completeExceptionally(failure); throw failure }
+        else if (!rootUtils.isOnSessionThread) {
+            try { closeFinished.get() } catch (failure: java.util.concurrent.ExecutionException) { throw failure.cause ?: failure }
+        }
+    }
+
+    internal fun onSessionThread(block: () -> Unit) {
+        if (rootUtils.isOnSessionThread) { block(); return }
+        val finished = java.util.concurrent.CountDownLatch(1)
+        var failure: Throwable? = null
+        rootUtils.sessionDispatcher.dispatch(kotlin.coroutines.EmptyCoroutineContext, Runnable {
+            try { block() } catch (error: Throwable) { failure = error } finally { finished.countDown() }
+        })
+        finished.await()
+        failure?.let { throw it }
+    }
+
+    private fun finishClose() {
+        val screens = synchronized(lifecycleLock) {
+            createdScreens.toList().also { createdScreens.clear(); mountedScreens.clear() }
         }
         val failures = CleanupFailures()
-        // Before any screen state is disposed: pointerCancel may still read the state it clears.
-        failures.run { cancelOwners(pointers) }
-        screens.forEach { screen -> failures.run { screen.dslScreen.closeFromRoot() } }
-        val sessionEntries = sessionPropertyMap.values.toList()
-        sessionPropertyMap.clear()
-        sessionEntries.forEach { property -> failures.run { property.onClear() } }
-        failures.run { sessionScope.cancel() }
-        failures.throwIfAny()
+        var previous = pointerRouter.tree(includeClosedScreens = true)
+        // Cancel callbacks may close a screen before its composition has ended.
+        failures.run {
+            previous = previous.snapshot(pointerRouter.activeTargets() + listOfNotNull(state.focused, compositionTarget))
+        }
+        withPreviousInput(previous) {
+            failures.run { pointerRouter.remove(null, previous) }
+            failures.run { endComposition(previous) }
+            failures.run { state.setFocus(null) }
+            screens.forEach { screen -> failures.run { screen.dslScreen.closeFromRoot() } }
+            rootChildGroup = null
+            invalidateInputPaths()
+            val sessionEntries = sessionPropertyMap.values.toList()
+            sessionPropertyMap.clear()
+            sessionEntries.forEach { property -> failures.run { property.onClear() } }
+            failures.run { sessionScope.cancel() }
+            failures.throwIfAny()
+        }
     }
 
     internal fun checkOpen(what: String) {
@@ -252,128 +282,234 @@ class DslRoot(
         synchronized(lifecycleLock) { createdScreens -= store }
     }
 
-    /**
-     * The component that owns each mouse button's current press, once that component decided to
-     * consume it. One slot per button: a press belongs to exactly one component, and buttons are
-     * independent.
-     */
-    private val pointerOwners = arrayOfNulls<PointerOwner>(MouseButton.entries.size)
+    internal val pointerRouter = PointerRouter(this)
+    internal val inputPaths = HashMap<DslId, List<Int>>()
+    internal var routingQuery: InputTree? = null
+        private set
+    private var routing = false
+    private var cleaning = false
+    private var building = false
+    internal val inputInterrupted get() = closed || deferred.isNotEmpty()
+    private val deferred = java.util.ArrayDeque<() -> Unit>()
 
-    /**
-     * Record that [owner] consumed the press of [mouseButton] and keeps the interaction until the
-     * matching release (or an explicit cancel).
-     *
-     * Controls call this only after they have actually decided to take the press. A press nobody
-     * consumed leaves no owner, so ordinary clicks stay press-only events.
-     *
-     * [owner] must be the component instance in this root's tree (the decorative wrappers' `instance`).
-     * A different root, or a component that has no store, fails loudly: that is a programming error,
-     * not a gesture. A call from a closed or currently unmounted screen is ignored, because there is
-     * no live tree the release could be routed through.
-     */
-    fun capturePointer(mouseButton: MouseButton, owner: DslComponent) {
-        checkOpen("capturing a pointer interaction")
-        val store = requireNotNull(owner.dataStore) {
-            "capturePointer needs a component mounted in this root, but ${owner::class.simpleName} has no data store"
-        }
-        require(store.root === this) {
-            "capturePointer needs a component of this root; the component belongs to another root"
-        }
-        val screen = store.dslScreen
-        val identity = owner.identity
-        val replaced = synchronized(lifecycleLock) {
-            if(closed || screen.isClosed || !mountedScreens.contains(screen)) return
-            val index = mouseButton.ordinal
-            pointerOwners[index].also {
-                pointerOwners[index] = PointerOwner(identity, owner, screen, mouseButton)
-            }
-        }
-        replaced?.let { cancelOwner(it) }
-    }
-
-    /**
-     * Cancel every captured interaction, without activating anything, changing a value or playing a
-     * sound.
-     *
-     * The core does not receive native focus-loss events; a backend must call this from its existing
-     * window/screen focus hook, and when it stops rendering a screen that is still open. It is also
-     * the final cleanup door: calling it after [close] is a no-op.
-     */
-    fun cancelPointers() {
-        cancelOwners(takeAllPointers())
-    }
-
-    /** End one button's captured interaction, used before dispatching a new press of that button. */
-    internal fun cancelPointer(mouseButton: MouseButton) {
-        val owner = synchronized(lifecycleLock) {
-            pointerOwners[mouseButton.ordinal].also { pointerOwners[mouseButton.ordinal] = null }
-        }
-        owner?.let { cancelOwner(it) }
-    }
-
-    /**
-     * Cancel only the interactions owned by [screen], before its state is disposed.
-     *
-     * Every matching slot is detached first and every callback runs even when an earlier one throws,
-     * so one broken cleanup cannot leave another screen's gesture attached.
-     */
-    internal fun cancelPointers(screen: DslScreen) {
-        val owners = synchronized(lifecycleLock) {
-            pointerOwners.indices.mapNotNull { index ->
-                val owner = pointerOwners[index] ?: return@mapNotNull null
-                if(owner.screen !== screen) null else {
-                    pointerOwners[index] = null
-                    owner
-                }
-            }
-        }
-        cancelOwners(owners)
-    }
-
-    /** Remove the release target before it is delivered, so one release can never be delivered twice. */
-    internal fun takePointer(mouseButton: MouseButton): PointerOwner? = synchronized(lifecycleLock) {
-        pointerOwners[mouseButton.ordinal].also { pointerOwners[mouseButton.ordinal] = null }
-    }
-
-    /**
-     * Cancel this screen's owners whose identity is no longer in its freshly built tree.
-     *
-     * A screen calls this after a successful build and before it renders: a removed or virtualized
-     * owner is told to cancel while its screen state still exists, and a failed build - which leaves
-     * the previous complete tree in place - never reaches this sweep. Only materialized children count:
-     * an item that was never built cannot keep a gesture alive. Same-id reuse across frames is the same
-     * logical owner by contract, so a present identity is not canceled.
-     */
-    internal fun reconcilePointers(screen: DslScreen) {
-        if(synchronized(lifecycleLock) { pointerOwners.none { it?.screen === screen } }) return
-        val identities = HashSet<DslId>()
-        screen.testHit { component -> identities.add(component.identity); null }
-        val missing = synchronized(lifecycleLock) {
-            pointerOwners.indices.mapNotNull { index ->
-                val owner = pointerOwners[index] ?: return@mapNotNull null
-                if(owner.screen !== screen || owner.identity in identities) null else {
-                    pointerOwners[index] = null
-                    owner
-                }
-            }
-        }
-        cancelOwners(missing)
-    }
-
-    private fun takeAllPointers(): List<PointerOwner> = synchronized(lifecycleLock) {
-        val owners = pointerOwners.filterNotNull()
-        pointerOwners.fill(null)
-        owners
-    }
-
-    private fun cancelOwner(owner: PointerOwner) {
-        owner.component.pointerCancel(owner.button)
-    }
-
-    private fun cancelOwners(owners: List<PointerOwner>) {
+    internal fun inputTree() = pointerRouter.tree()
+    internal fun snapshotInput(): InputTree = inputTree().snapshot(
+        pointerRouter.activeTargets() + listOfNotNull(state.focused, compositionTarget),
+    )
+    internal fun invalidateInputPaths() { inputPaths.clear() }
+    internal fun broadcast(block: (DslComponent) -> Unit) {
         val failures = CleanupFailures()
-        owners.forEach { owner -> failures.run { cancelOwner(owner) } }
+        inputTree().nodes.forEach { failures.run { block(it.component) } }
         failures.throwIfAny()
+    }
+
+    internal fun afterRouting(block: () -> Unit) {
+        deferred.addLast(block)
+        if (!routing && !rendering && !building && !cleaning) drainDeferred()
+    }
+
+    private fun drainDeferred() {
+        if (cleaning) return
+        cleaning = true
+        val failures = CleanupFailures()
+        try { while (deferred.isNotEmpty()) failures.run { deferred.removeFirst()() } }
+        finally { cleaning = false }
+        failures.throwIfAny()
+    }
+
+    internal fun <T> buildBoundary(block: () -> T): T {
+        check(!routing && !cleaning && !building) { "building cannot reenter an input, build or cleanup callback" }
+        building = true
+        var failure: Throwable? = null
+        try { return block() } catch (error: Throwable) { failure = error; throw error }
+        finally {
+            building = false
+            if (!rendering) try { drainDeferred() } catch (cleanup: Throwable) {
+                if (failure == null) throw cleanup else failure.addSuppressed(cleanup)
+            }
+        }
+    }
+
+    internal fun <T> inputBoundary(block: () -> T): T {
+        checkOpen("dispatching input")
+        check(!routing && !rendering && !building && !cleaning) { "platform input cannot reenter input, build or cleanup callbacks" }
+        routing = true
+        var failure: Throwable? = null
+        try {
+            routingQuery = pointerRouter.tree()
+            return block()
+        } catch (error: Throwable) { failure = error; throw error }
+        finally {
+            routingQuery = null
+            routing = false
+            try { drainDeferred() } catch (cleanup: Throwable) {
+                if (failure == null) throw cleanup else failure.addSuppressed(cleanup)
+            }
+        }
+    }
+
+    fun dispatchPointer(event: io.github.u2894638479.kotlinmcui.input.PointerEvent): Boolean =
+        inputBoundary { pointerRouter.dispatch(event) }
+
+    internal var focusRevision = 0L
+        private set
+    private var compositionTarget: DslId? = null
+    private var focusScreen: DslScreen? = null
+    private var previousInput: InputTree? = null
+
+    private fun withPreviousInput(tree: InputTree, block: () -> Unit) {
+        val previous = previousInput
+        previousInput = tree
+        try { block() } finally { previousInput = previous }
+    }
+
+    private fun routerFocusChanged(focus: DslId?, source: FocusSource) {
+        val failures = CleanupFailures()
+        if (compositionTarget != null && compositionTarget != focus) failures.run { endComposition() }
+        focusScreen = focus?.let { id -> inputTree()[id]?.component?.dataStore?.dslScreen } ?: focusScreen
+        failures.run { broadcast { it.globalFocusChanged(focus, source) } }
+        failures.throwIfAny()
+    }
+
+    private fun endComposition(tree: InputTree = inputTree()) {
+        val target = compositionTarget
+        compositionTarget = null
+        state.setPreedit(PreeditInfo.empty)
+        target?.let { (tree[it] ?: previousInput?.get(it))?.component?.preedit(PreeditInfo.empty) }
+    }
+
+    private fun navigationScreen(): DslScreen? = state.focused?.let { id ->
+        inputTree()[id]?.component?.dataStore?.dslScreen ?: focusScreen
+    } ?: children.firstOrNull { it is DslScreen && !it.isClosed } as? DslScreen
+
+    fun dispatchKeyDown(key: Key, scanCode: Int, modifiers: KeyModifiers): Boolean = inputBoundary {
+        val tree = inputTree()
+        val focused = state.focused?.let { tree[it] }
+        if (focused != null) for (node in focused.path()) {
+            if (context(modifiers) { node.component.keyDown(key, scanCode) }) return@inputBoundary true
+            if (inputInterrupted || node.component is DslScreen) break
+        }
+        if (inputInterrupted) return@inputBoundary true
+        val screen = navigationScreen() ?: return@inputBoundary false
+        val next = when (key) {
+            Key.LEFT -> screen.nextFocusable(state.focused, true) { it.viewHorizontal }
+            Key.RIGHT -> screen.nextFocusable(state.focused) { it.viewHorizontal }
+            Key.UP -> screen.nextFocusable(state.focused, true) { it.viewVertical }
+            Key.DOWN -> screen.nextFocusable(state.focused) { it.viewVertical }
+            Key.TAB -> screen.nextFocusable(state.focused) { if (modifiers.shift) it.viewSequential.asReversed() else it.viewSequential }
+            Key.HOME -> screen.nextFocusable(null) { it.viewSequential }
+            Key.END -> screen.nextFocusable(null) { it.viewSequential.asReversed() }
+            else -> return@inputBoundary false
+        }
+        if (state.focused == next?.identity) return@inputBoundary false
+        focusScreen = screen
+        setFocus(next?.identity, FocusSource.KEYBOARD)
+        state.noteKeyboardNarration(next?.narration)
+        true
+    }
+
+    fun dispatchKeyUp(key: Key, scanCode: Int, modifiers: KeyModifiers): Boolean = inputBoundary {
+        val focused = state.focused?.let { inputTree()[it] } ?: return@inputBoundary false
+        for (node in focused.path()) {
+            if (context(modifiers) { node.component.keyUp(key, scanCode) }) return@inputBoundary true
+            if (inputInterrupted || node.component is DslScreen) break
+        }
+        false
+    }
+
+    fun dispatchCharTyped(c: Char): Boolean = inputBoundary {
+        val target = state.focused?.let { inputTree()[it]?.component }
+        target?.takeIf { it.preeditArea != null }?.charTyped(c) ?: false
+    }
+
+    fun dispatchPreedit(info: PreeditInfo) = inputBoundary {
+        val tree = inputTree()
+        if (compositionTarget == null && !info.isEmpty)
+            compositionTarget = state.focused?.takeIf { tree[it]?.component?.preeditArea != null }
+        val node = compositionTarget?.let { tree[it] }
+        val target = node?.component
+        state.setPreedit(info)
+        if (info.isEmpty) compositionTarget = null
+        target?.preedit(info)
+        if (target?.selfRenderPreedit == true) target.preeditArea?.let { area ->
+            val mapped = area.transformedMaxBound(node.transform)
+            if (mapped.left.raw.isFinite() && mapped.top.raw.isFinite() && mapped.right.raw.isFinite() && mapped.bottom.raw.isFinite())
+                input.setPreeditArea(mapped)
+        }
+    }
+
+    fun dispatchScrollVertical(position: Position, amount: Double): Double = inputBoundary {
+        scroll(position, amount, true)
+    }
+    fun dispatchScrollHorizontal(position: Position, amount: Double): Double = inputBoundary {
+        scroll(position, amount, false)
+    }
+    private fun scroll(position: Position, amount: Double, vertical: Boolean): Double {
+        require(position.x.raw.isFinite() && position.y.raw.isFinite() && amount.isFinite())
+        val tree = inputTree()
+        var remaining = amount
+        var pending = tree.hits(position).iterator()
+        var consumed = false
+        while (pending.hasNext()) {
+            val node = pending.next()
+            val local = node.local(position) ?: continue
+            val previous = remaining
+            remaining = context(local) {
+                if (vertical) node.component.mouseScrollVertical(remaining) else node.component.mouseScrollHorizontal(remaining)
+            }
+            if (inputInterrupted || remaining == 0.0) return remaining
+            if (!consumed && previous != remaining) {
+                consumed = true
+                pending = node.path().drop(1).filter { it.admits(position) }.iterator()
+            }
+        }
+        return remaining
+    }
+
+    fun dispatchDropFiles(position: Position, files: Array<Path>): Boolean = inputBoundary {
+        require(position.x.raw.isFinite() && position.y.raw.isFinite())
+        val tree = inputTree()
+        for (node in tree.hits(position)) {
+            val local = node.local(position) ?: continue
+            if (context(local) { node.component.dropFiles(files) } || inputInterrupted) return@inputBoundary true
+        }
+        false
+    }
+
+    private fun reconcileFocus() {
+        val focused = state.focused ?: return
+        val seen = HashSet<DslId>()
+        fun declared(node: DslComponent): Boolean {
+            if (!seen.add(node.identity)) return false
+            if (node.identity == focused && node.focusable) return true
+            return (node.children + node.viewSequential + node.viewHorizontal.flatten() + node.viewVertical.flatten()).any { declared(it) }
+        }
+        if (children.none { declared(it) }) setFocus(null)
+    }
+
+    internal fun detachScreen(screen: DslScreen) {
+        val previous = pointerRouter.tree(includeClosedScreens = true)
+        withPreviousInput(previous) {
+            val failures = CleanupFailures()
+            failures.run { pointerRouter.remove(screen, previous) }
+            if (focusScreen === screen || state.focused?.let { previous[it]?.component?.dataStore?.dslScreen } === screen) {
+                failures.run { endComposition(previous) }
+                failures.run { state.setFocus(null) }
+                focusScreen = null
+            }
+            failures.throwIfAny()
+        }
+    }
+
+    internal fun reconcilePointers(previous: InputTree) {
+        val current = inputTree()
+        withPreviousInput(previous) {
+            val failures = CleanupFailures()
+            failures.run { pointerRouter.reconcile(previous, current) }
+            if (compositionTarget != null && current[compositionTarget!!] == null) failures.run { endComposition(previous) }
+            failures.run { reconcileFocus() }
+            failures.throwIfAny()
+        }
     }
 
     /** How many stores this root still owns; exposed internally so lifecycle tests need no reflection. */
@@ -383,6 +519,8 @@ class DslRoot(
     private fun childGroup(): DslChild.Group = rootChildGroup ?: DslChild.Group {
         error("DslRoot.children rows are mount handles: unmount the current screen instead of replacing it")
     }.also { rootChildGroup = it }
+
+    internal val inputChildren get() = childrenView
 
     private val childrenView: DslChild.Group by lazy {
         val view = object : AbstractList<DslComponent>() {
@@ -402,10 +540,11 @@ class DslRoot(
                 val screens = list.map { it.asRootScreen() }
                 val seen = mutableSetOf<DslScreen>()
                 screens.forEach { checkMountable(it, seen) }
-                group.collectAll(screens)
-                screens.forEach {
-                    mountedScreens += it
-                    it.dataStore.markMounted()
+                screens.forEach { mountedScreens += it }
+                afterRouting {
+                    group.collectAll(screens)
+                    screens.forEach { it.dataStore.markMounted() }
+                    invalidateInputPaths()
                 }
             }
 
@@ -414,10 +553,20 @@ class DslRoot(
                 val group = childGroup()
                 val screen = child.currentComponent() as? DslScreen
                     ?: error("DslRoot.children only contains screen mount handles")
-                group.remove(child)
-                mountedScreens.remove(screen)
-                // Hiding a screen ends the gestures it owns; cancel while its state is still alive.
-                cancelPointers(screen)
+                afterRouting {
+                    val previous = snapshotInput()
+                    group.remove(child)
+                    mountedScreens.remove(screen)
+                    invalidateInputPaths()
+                    withPreviousInput(previous) {
+                        val failures = CleanupFailures()
+                        failures.run { pointerRouter.remove(screen, previous) }
+                        if (compositionTarget?.let { previous[it]?.component?.dataStore?.dslScreen } === screen)
+                            failures.run { endComposition(previous) }
+                        failures.run { reconcileFocus() }
+                        failures.throwIfAny()
+                    }
+                }
             }
         }
     }
@@ -462,9 +611,15 @@ class DslRoot(
 
     private fun mount(group: DslChild.Group, screen: DslScreen): DslChild {
         checkMountable(screen)
-        val child = group.collect(screen)
+        val child = DslChild(screen) {
+            error("DslRoot.children rows are mount handles: unmount the current screen instead of replacing it")
+        }
         mountedScreens += screen
-        screen.dataStore.markMounted()
+        afterRouting {
+            group.collectPrepared(child)
+            screen.dataStore.markMounted()
+            invalidateInputPaths()
+        }
         return child
     }
 
@@ -481,6 +636,7 @@ class DslRoot(
      */
     fun setFocus(id: DslId?, source: FocusSource = FocusSource.CODE) {
         checkOpen("setting the focus")
+        focusRevision++
         state.setFocus(id, source)
     }
 }

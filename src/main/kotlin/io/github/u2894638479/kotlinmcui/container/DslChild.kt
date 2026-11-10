@@ -46,6 +46,10 @@ class DslChild internal constructor(
             override fun remove(child: DslChild) = this@reverseRead.remove(child)
         }
 
+        internal fun Group.collectPrepared(child: DslChild) {
+            (this as GroupImpl).mutList.add(child)
+        }
+
         context(idCtx: DslIdContext, scaleCtx: DslScaleContext)
         inline fun Group.buildThis(ctx:DslContext, function: DslFunction) = context(ctx) {
             ctx.withIdentity(idCtx.identity) {
@@ -59,7 +63,7 @@ class DslChild internal constructor(
     }
 
     private class GroupImpl private constructor(
-        private val mutList: MutableList<DslChild>,
+        val mutList: MutableList<DslChild>,
         private val changeGuard: ((DslComponent) -> Unit)? = null,
     ): Group, List<DslComponent> by mutList.mapView({it.component}){
         constructor():this(mutableListOf())

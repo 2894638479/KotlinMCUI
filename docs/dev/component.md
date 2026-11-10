@@ -13,9 +13,9 @@ parent: Dev
 | `DslComponentMetadata` | 元数据与无障碍 | `modifier`、`transform`、`instance`、`focusable`、`tooltip`、`narration`、`narratable`、`highlightable`、`preeditArea`、`selfRenderPreedit` |
 | `DslComponentAlign` | 测量与对齐适配 | `rect`、`contentMinWidth/Height`、`alignableHorizontal/Vertical` |
 | `DslComponentNavigator` | 焦点导航 | `viewHorizontal`、`viewVertical`、`viewSequential` |
-| `DslComponentEvent` | 输入事件 | `render`、`keyDown/Up`、`mouseDown/Up/Move`、`pointerCancel`、`mouseScroll*`、`charTyped`、`dropFiles`、`testHit` |
-| `DslComponentGlobalEvent` | 全局状态变更 | `globalFocusChanged`、`globalHoverChanged`、`globalPreedit` |
-| `DslComponent` | 之上全部 + 构建、布局、定向释放 | `build`、`layoutHorizontal/Vertical`、`mouseUpTo` |
+| `DslComponentEvent` | 输入事件 | `render`、`keyDown/Up`、`onPointer`、`preedit`、`mouseScroll*`、`charTyped`、`dropFiles`、`testHit` |
+| `DslComponentGlobalEvent` | 全局状态变更 | `globalFocusChanged`、`globalHoverChanged` |
+| `DslComponent` | 之上全部 + 构建、布局、输入遍历 | `build`、`layoutHorizontal/Vertical`、`visitInput` |
 
 `DslComponent` 同时继承 `DslIdContext` 与 `DslScaleContext`，所以任何组件天然知道自己是谁、自己的缩放是多少。
 
@@ -97,16 +97,9 @@ fun DslChild.background(color: Color? = null) = change {
 **全树先做完横向布局，再做纵向布局**。这不是实现顺序上的偶然，而是语义约定：纵向测量可能依赖横向结果，最典型的是文本换行——必须先知道可用宽度，才能算出会折成几行、进而算出所需高度。个别组件（如 `LateBox`）会刻意打破这条约定见长，属于受控例外。
 
 ### 事件路由
-`DslScope` 是"容器 + 事件路由器"的默认实现。它的策略是：
 
-| 事件 | 策略 |
-| --- | --- |
-| `keyDown` / `keyUp` / `mouseDown` / `mouseUp` / `charTyped` / `dropFiles` | **正序**遍历子节点，第一个返回 `true` 的胜出并停止传播 |
-| `mouseMove` | 遍历全部子节点，无"消费"概念 |
-| `mouseScrollVertical` / `mouseScrollHorizontal` | **余量递减**：把未消费的量传给下一个子节点，减到 0 立刻返回 |
-| `testHit` | 正序找到第一个满足谓词的子节点，否则回退到自身 |
+Root 依据 `visitInput` 提供的物化树统一选择目标、转换坐标并管理指针生命周期。容器不递归输入；装饰链仍只是一项逻辑节点，变换和裁剪按装饰顺序报告。默认实现报告 `instance` 及其子节点，Lazy 改报可见物化节点。完整状态表见[多点输入](multitouch)。
 
-滚动事件返回余量而不是布尔值，是为了让嵌套滚动容器可以自然协作：内层滚到底之后余量外溢给外层。
 
 ### 渲染顺序与命中顺序的一致
 `render()` 用 `children.asReversed()` 遍历，而 `testHit` 与事件用正序遍历。两条看似矛盾的规则合起来给出一个不变式：
@@ -120,14 +113,14 @@ fun DslChild.background(color: Color? = null) = change {
 
 无坐标重载 `testHit { }` 用于按身份定位组件（例如找当前焦点组件），不需要鼠标位置。
 
-裁剪与变换装饰器会各自覆写 `testHit`，使命中测试走与绘制相同的裁剪矩形/逆变换矩阵——保证"看得见就点得到"。
+裁剪与变换装饰器通过 `visitInput` 按作用域贡献几何；`testHit` 复用按需遍历及完整 clip，不再由装饰器各自递归或重复逆变换。
 
 ## 全局状态
 焦点、悬停、朗读、IME 预编辑状态不放在组件上，而放在**根**（`DslRoot`）上：它们属于那个根的树，在同一个根内切换 Screen 时随根保留，不同根互不影响。同一进程里的多个后端各有各的根，因此这些状态是**每根**的，不是进程级的。设焦点由鼠标与键盘导航驱动，走的是根内部同一个入口；它**不**筛选 `focusable`，所以"根记录了焦点"和"组件报告 `isFocused`"是两件事。由代码主动设焦点的唯一入口是 `root.setFocus(identity)`（`source` 默认 `FocusSource.CODE`，`null` 表示清除）——"开屏就把光标放进输入框"用的就是它；`DslRootState` 保持 `internal`，所以 `setHovered`/`setPreedit`/帧计数都不在公开面上。
 
 全局事件从根节点向下派发，顺序是**后序**的（先子后父）：子组件先知道自己失去了焦点，父容器最后才看到变化，便于父容器在子组件已更新后再做整体反应。
 
-`preedit` 的派发规则特殊：文本非空时**只**发给当前焦点组件（避免所有输入框都显示同一段组合文本）；文本为空时**广播**给全部组件，作为"组合结束"的信号。
+`preedit` 始终定向组合开始时的文本目标。组合结束、切焦点、隐藏或移除目标时，先向原目标发送空 preedit 并清组合状态；提交/取消边界暂留旧路径，保证回调内切焦点仍能结束已移除的原目标。
 
 ## 编写一个新组件
 1. 用 `Spacer(modifier, id).change { object : DslComponent by it { ... } }` 起手，只覆写需要的成员（`Spacer` 内部就是 `DslComponentImpl`，但它是 `internal`，用户侧只能走这个工厂）；

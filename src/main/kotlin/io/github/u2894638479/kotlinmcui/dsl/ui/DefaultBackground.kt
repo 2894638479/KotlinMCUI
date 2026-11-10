@@ -11,7 +11,7 @@ fun DefaultBackground(id:Any = object{}::class) = Spacer(id = id).defaultBackgro
 
 context(ctx: DslContext)
 fun DslChild.defaultBackground() = change { object:DslComponent by it {
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         backend.renderDefaultBackground(instance.rect)
         it.render()

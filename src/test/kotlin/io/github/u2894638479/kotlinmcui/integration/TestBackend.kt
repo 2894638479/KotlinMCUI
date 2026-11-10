@@ -240,9 +240,9 @@ internal object TestMetadata : DslPlatformMetadata {
 
 internal object TestInput : DslRootInput {
     var _mouse = Position(0.px, 0.px)
-    override val mouse: Position get() = _mouse
+    val mouse: Position get() = _mouse
     override fun isKeyDown(key: Key) = false
-    override fun isMouseDown(mouse: Int) = false
+    fun isMouseDown(mouse: Int) = false
     override fun setPreeditArea(rect: Rect) {}
 }
 

@@ -87,11 +87,11 @@ Screen 的构建分三个阶段：主树 → 循环处理 Overlay 批次（每�
 Screen 每帧自动构建两层 Overlay：
 
 - **IME 预编辑浮层**：找到当前焦点组件，取其 `preeditArea` 经 `relativeTransform` 变换到屏幕空间，在 `AutoToRect` 定位下画一个白底绿框的浮层显示组合文本。该浮层的装饰器在渲染时把自己最终的矩形回报给后端，作为平台输入法候选窗口的位置。
-- **Tooltip**：优先取鼠标位置命中组件的 `tooltip`，否则取焦点组件的 `tooltip`。鼠标悬停时用 `AutoToPoint` 跟随鼠标；键盘焦点（鼠标不在组件上）时用 `AutoToRect` 锚在焦点组件上。
+- **Tooltip**：先选最近可悬停指针的几何 anchor，只沿其祖先链找 `tooltip`，不会穿透背景或改找较旧指针。只有完全没有悬停 anchor 才使用焦点提示。指针提示用 `AutoToPoint`，焦点提示用 `AutoToRect`，均仅由目标所属 Screen 构建。
 
-组件声明了 `tooltip` 并不会自动显示——必须存在一个 `Tooltip{}` 来承载它。
+Screen 的提示阶段自动把选中组件的 `tooltip` 函数构建到 Overlay 中。
 
-`selfRenderPreedit` 为真的组件会自行绘制组合文本，此时框架不再画那个浮层，而改为在派发 `globalPreedit` 时把组件的 `preeditArea` 上报给后端。两条路径最终都会设置候选窗口位置。
+`selfRenderPreedit` 为真的组件会自行绘制组合文本，此时框架不再画那个浮层，而改为在派发 `preedit` 时把组件的 `preeditArea` 上报给后端。两条路径最终都会设置候选窗口位置。
 
 ## 叶子组件
 | 组件 | 说明 |

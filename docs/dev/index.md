@@ -88,7 +88,7 @@ nav_order: 7
 | `dsl/ui` | 内置组件 |
 | `dsl/decorator` | 效果装饰器与事件装饰器 |
 | `modifier` | `Modifier` 链 |
-| `input` | 输入类型：`Key`、`KeyModifiers`、`MouseButton`、`PreeditInfo` |
+| `input` | 输入类型：`Key`、`KeyModifiers`、`PointerId`、`PointerKind`、`PointerButton`、`PointerEvent`、`PointerResult`、`PreeditInfo` |
 | `math` | `Measure`、`Rect`/`Bound`、`Position`、`Color` |
 | `math/rect` | `Rect`/`Bound` 及 `MutRect`/`MutBound`（可写视图）、`Int`/`Float`/`Double` 专用矩形 |
 | `math/align` | `Alignable`、`Aligner`、`Alignment`、`OverlayAlign` |

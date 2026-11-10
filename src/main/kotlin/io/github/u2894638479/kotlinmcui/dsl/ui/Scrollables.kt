@@ -1,4 +1,7 @@
 package io.github.u2894638479.kotlinmcui.dsl.ui
+import io.github.u2894638479.kotlinmcui.input.PointerEvent
+import io.github.u2894638479.kotlinmcui.input.TouchScroll
+
 
 import io.github.u2894638479.kotlinmcui.backend.DslRootRenderer
 import io.github.u2894638479.kotlinmcui.component.FocusSource
@@ -81,6 +84,8 @@ private fun Scrollable(
     val delegate = DslScopeImpl(identity, modifier, ctx, function)
     collect(
         object : DslScope by delegate {
+            val touchScroll by local { TouchScroll() }
+            override fun onPointer(event: PointerEvent) = touchScroll.onPointer(instance, event, axis, scroller)
             var scroller by scrollerProp
 
             override fun globalFocusChanged(newFocus: DslId?, source: FocusSource) {
@@ -120,7 +125,7 @@ private fun Scrollable(
                 children.forEach { it.layoutHorizontal() }
             }
 
-            context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+            context(backend: DslRootRenderer<RP>, renderParam: RP)
             override fun <RP> render() {
                 val rect = instance.rect
                 children.asReversed().forEach {

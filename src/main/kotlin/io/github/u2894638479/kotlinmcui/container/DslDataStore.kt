@@ -1,4 +1,6 @@
 package io.github.u2894638479.kotlinmcui.container
+import io.github.u2894638479.kotlinmcui.math.px
+
 
 import io.github.u2894638479.kotlinmcui.backend.DslRootRenderer
 import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
@@ -235,8 +237,8 @@ class DslDataStore(
         // The overlay describes this screen's own tree. A screen that was never mounted has no root
         // state yet, so these read as "nothing focused / nothing hovered".
         override val focusedId get() = rootState?.focused
-        override val hoveredId get() = rootState?.hovered
-        override val mouse get() = root.input.mouse
+        override val hoveredId get() = root.pointerRouter.pointingId
+        override val mouse get() = root.pointerRouter.pointingPosition ?: io.github.u2894638479.kotlinmcui.math.Position(0.px, 0.px)
     }
 
     init {

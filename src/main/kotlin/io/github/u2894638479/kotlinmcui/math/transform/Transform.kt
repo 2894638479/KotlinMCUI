@@ -132,16 +132,18 @@ data class Transform(
         fma(m20,trans.m02,fma(m21,trans.m12,m22 * trans.m22)),
     )
 
-    fun invert(): Transform {
+    fun invert(): Transform = inverseOrNull() ?: empty
+
+    /** Inverse for input routing; singular and non-finite mappings have no route. */
+    fun inverseOrNull(): Transform? {
         if(isEmpty) return this
         val c00 = fma(m11, m22, -(m12 * m21))
         val c01 = fma(m12, m20, -(m10 * m22))
         val c02 = fma(m10, m21, -(m11 * m20))
 
         val det = fma(m00, c00, fma(m01, c01, m02 * c02))
-        // A singular matrix (e.g. scale(0, 0)) has no inverse. Returning the
-        // identity keeps hit testing finite instead of spreading NaN everywhere.
-        if(det == 0f || !det.isFinite()) return empty
+        // Input must distinguish an unroutable transform from the identity.
+        if(det == 0f || !det.isFinite()) return null
         val invDet = 1 / det
 
         return Transform (
@@ -156,7 +158,11 @@ data class Transform(
             c02 * invDet,
             fma(m01, m20, -(m00 * m21)) * invDet,
             fma(m00, m11, -(m01 * m10)) * invDet
-        )
+        ).takeIf {
+            it.m00.isFinite() && it.m01.isFinite() && it.m02.isFinite() &&
+                it.m10.isFinite() && it.m11.isFinite() && it.m12.isFinite() &&
+                it.m20.isFinite() && it.m21.isFinite() && it.m22.isFinite()
+        }
     }
 
     operator fun times(pos: Position) = mul(Vec(pos)).toPos()

@@ -226,7 +226,7 @@ private fun Section(title: String,content: DslFunction) = Column(Modifier.paddin
 context(ctx: DslContext)
 private fun GradientBox() = Spacer(Modifier.size(50.scaled,24.scaled),"gradient").change {
     object : DslComponent by it {
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> render() {
             backend.fillRectGradient(
                 instance.rect,
@@ -240,7 +240,7 @@ private fun GradientBox() = Spacer(Modifier.size(50.scaled,24.scaled),"gradient"
 context(ctx: DslContext)
 private fun PolygonBox() = Spacer(Modifier.size(80.scaled,24.scaled),"triangles").change {
     object : DslComponent by it {
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> render() {
             val rect = instance.rect
             backend.fillPolygon(
@@ -267,7 +267,7 @@ private fun RenderButtonProbe(highlighted: Boolean,active: Boolean,label: String
     val color = Color.WHITE.mixed
     return Box(Modifier.size(70.scaled,20.scaled)) { TextFlatten { label.emit() } }.change {
         object : DslComponent by it {
-            context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+            context(backend: DslRootRenderer<RP>, renderParam: RP)
             override fun <RP> render() {
                 backend.renderButton(instance.rect,highlighted,active,color)
                 it.render()

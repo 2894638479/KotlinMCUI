@@ -79,8 +79,15 @@ interface DslComponentMetadata {
  * Returns [Transform.empty] if this component is [parent] itself.
  */
 fun DslComponent.relativeTransform(parent: DslComponent): Transform? {
-    if (parent.identity == identity) return Transform.empty
-    return parent.children.firstNotNullOfOrNull { child ->
-        relativeTransform(child)?.let { child.transform * it }
-    }
+    if (parent === this || parent.instance === instance) return Transform.empty
+    val virtualRoot = parent is io.github.u2894638479.kotlinmcui.container.DslRootComponent
+    val root = dataStore?.root
+    val materialized = if (root != null && (parent === root.component || parent.dataStore?.root === root)) root.inputTree() else null
+    val tree = materialized?.takeIf { it[identity] != null && (virtualRoot || it[parent.identity] != null) }
+        ?: if (virtualRoot) return null else InputTree(parent)
+    val node = tree[identity]?.takeIf { it.inverse != null } ?: return null
+    if (virtualRoot) return node.transform
+    val parentNode = tree[parent.identity] ?: return null
+    if (node.path().none { it.id == parentNode.id }) return null
+    return parentNode.inverse?.let { it * node.transform }
 }

@@ -9,7 +9,7 @@ import io.github.u2894638479.kotlinmcui.dsl.ui.Row
 import io.github.u2894638479.kotlinmcui.dsl.ui.ScrollBarVertical
 import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.math.rect.height
@@ -36,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach
  */
 class DslScrollBarTest {
 
+    private var mounted: io.github.u2894638479.kotlinmcui.container.DslChild? = null
     private var previousBackendProvider: (() -> DslPlatformUtils)? = null
 
     @BeforeEach
@@ -44,7 +45,7 @@ class DslScrollBarTest {
     }
 
     @AfterEach
-    fun tearDown() { TestRuntime.restore(previousBackendProvider) }
+    fun tearDown() { mounted?.let { TestRoot.children.remove(it) }; mounted = null; TestRuntime.restore(previousBackendProvider) }
 
     /**
      * The bar sizes its three spacers from the scroller's *previous* layout, so the
@@ -60,8 +61,9 @@ class DslScrollBarTest {
 
     private class Fixture(val screen: DslScreen, val scroller: Scroller) {
         /** The Row's second child is the scroll bar; its only child is the track. */
-        val bar = screen.children[0].children[1].children[0]
-        val rect = bar.rect
+        val track = screen.children[0].children[1].children[0]
+        val bar = track.children[1]
+        val rect = track.rect
         val content = scroller.spaceBefore() + scroller.high.raw - scroller.low.raw + scroller.spaceAfter()
     }
 
@@ -76,6 +78,7 @@ class DslScrollBarTest {
                 ScrollBarVertical(Modifier.width(10.px), scrollerProp) {}
             }
         }
+        mounted = TestRoot.children.collect(screen)
         return Fixture(screen, scrollerProp.value)
     }
 
@@ -87,11 +90,11 @@ class DslScrollBarTest {
         assertEquals(0.0, f.scroller.rawScroll)
 
         context(KeyModifiers(), Position(f.rect.left + 1.px, f.rect.top + 1.px)) {
-            assertTrue(f.bar.mouseDown(MouseButton.LEFT), "a press on the knob must be consumed")
+            assertTrue(f.bar.pointerDown(PointerButton.PRIMARY), "a press on the knob must be consumed")
         }
         // Half a track height must scroll half of the whole content.
         context(Position(f.rect.left + 1.px, f.rect.top + 1.px + f.rect.height / 2)) {
-            f.bar.mouseMove()
+            f.bar.pointerMove()
         }
 
         assertEquals(
@@ -104,7 +107,7 @@ class DslScrollBarTest {
     fun `a mouse move without a press on the knob does not scroll`() {
         val f = fixture()
         context(Position(f.rect.left + 1.px, f.rect.top + f.rect.height / 2)) {
-            f.bar.mouseMove()
+            f.bar.pointerMove()
         }
         assertEquals(0.0, f.scroller.rawScroll, "the bar must not scroll before the knob was grabbed")
     }
@@ -114,10 +117,10 @@ class DslScrollBarTest {
         val f = fixture()
         val start = Position(f.rect.left + 1.px, f.rect.top + 1.px)
 
-        context(KeyModifiers(), start) { f.bar.mouseDown(MouseButton.LEFT) }
-        context(KeyModifiers(), start) { f.bar.mouseUp(MouseButton.LEFT) }
+        context(KeyModifiers(), start) { f.bar.pointerDown(PointerButton.PRIMARY) }
+        context(KeyModifiers(), start) { f.bar.pointerUp(PointerButton.PRIMARY) }
         context(Position(f.rect.left + 1.px, f.rect.top + 1.px + f.rect.height / 2)) {
-            f.bar.mouseMove()
+            f.bar.pointerMove()
         }
         assertEquals(0.0, f.scroller.rawScroll, "a released bar must ignore further mouse moves")
     }

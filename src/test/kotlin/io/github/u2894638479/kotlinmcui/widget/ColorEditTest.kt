@@ -1,4 +1,8 @@
 package io.github.u2894638479.kotlinmcui.widget
+import io.github.u2894638479.kotlinmcui.integration.pointerDown
+import io.github.u2894638479.kotlinmcui.integration.pointerUp
+import io.github.u2894638479.kotlinmcui.integration.pointerMove
+
 
 import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
 import io.github.u2894638479.kotlinmcui.container.DslScreen
@@ -6,7 +10,7 @@ import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.dsl.local
 import io.github.u2894638479.kotlinmcui.dsl.ui.Slider
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.integration.TestBackend
 import io.github.u2894638479.kotlinmcui.integration.TestRuntime
 import io.github.u2894638479.kotlinmcui.math.Axis
@@ -120,7 +124,7 @@ class ColorEditTest {
         }
         val slider = screen.children.single()
         val rightEnd = Position(slider.rect.right - 1.px,slider.rect.top + slider.rect.height / 2)
-        context(KeyModifiers(),rightEnd) { assertTrue(slider.mouseDown(MouseButton.LEFT),"a press on the track is taken") }
+        context(KeyModifiers(),rightEnd) { assertTrue(slider.pointerDown(PointerButton.PRIMARY),"a press on the track is taken") }
         assertEquals(Color(255,20,30,40),read(),"the right end is the top of the ramp, and only red moved")
     }
 
@@ -133,7 +137,7 @@ class ColorEditTest {
         }
         val slider = screen.children.single()
         val third = Position(slider.rect.left + slider.rect.width / 3,slider.rect.top + slider.rect.height / 2)
-        context(KeyModifiers(),third) { assertTrue(slider.mouseDown(MouseButton.LEFT)) }
+        context(KeyModifiers(),third) { assertTrue(slider.pointerDown(PointerButton.PRIMARY)) }
         val moved = read()
         assertEquals(1.0 / 3,moved.hDouble,0.05,"the hue follows the position")
         assertEquals(40,moved.aInt,"the alpha is untouched")
@@ -152,7 +156,7 @@ class ColorEditTest {
         val square = screen.children.single()
         val rightTop = Position(square.rect.right - 1.px,square.rect.top + 1.px)
         context(KeyModifiers(),rightTop) {
-            assertTrue(square.mouseDown(MouseButton.LEFT),"a left press inside the square is taken")
+            assertTrue(square.pointerDown(PointerButton.PRIMARY),"a left press inside the square is taken")
         }
         val picked = assertNotNull(prop).value
         assertTrue(picked.sDouble > 0.9,"the right edge is full saturation")
@@ -161,17 +165,19 @@ class ColorEditTest {
 
         val leftBottom = Position(square.rect.left + 1.px,square.rect.bottom - 1.px)
         context(KeyModifiers(),leftBottom) {
-            assertTrue(square.mouseDown(MouseButton.LEFT))
+            square.pointerUp(PointerButton.PRIMARY)
+            assertTrue(square.pointerDown(PointerButton.PRIMARY))
         }
         val dark = assertNotNull(prop).value
         assertTrue(dark.vDouble < 0.05 && dark.sDouble < 0.05,"the bottom-left corner is black")
 
         val outside = Position(square.rect.right + 5.px,square.rect.top + 5.px)
         context(KeyModifiers(),outside) {
-            assertFalse(square.mouseDown(MouseButton.LEFT),"a press outside the square is not taken")
+            square.pointerUp(PointerButton.PRIMARY)
+            assertFalse(square.pointerDown(PointerButton.PRIMARY),"a press outside the square is not taken")
         }
         context(KeyModifiers(),rightTop) {
-            assertFalse(square.mouseDown(MouseButton.RIGHT),"other buttons are left to the delegate")
+            assertFalse(square.pointerDown(PointerButton.SECONDARY),"other buttons are left to the delegate")
         }
     }
 
@@ -207,10 +213,11 @@ class ColorEditTest {
         val start = assertNotNull(prop).value
         val outside = Position(square.rect.right + 5.px,square.rect.top + 5.px)
         context(KeyModifiers(),outside) {
-            assertFalse(square.mouseDown(MouseButton.LEFT),"a press outside the palette is not taken")
+            square.pointerUp(PointerButton.PRIMARY)
+            assertFalse(square.pointerDown(PointerButton.PRIMARY),"a press outside the palette is not taken")
             // Returning true here is what stops the event on its way down the tree, so a release
             // that does not belong to the palette must return false and keep travelling.
-            assertFalse(square.mouseUp(MouseButton.LEFT),"so the release must keep travelling")
+            assertFalse(square.pointerUp(PointerButton.PRIMARY),"so the release must keep travelling")
         }
         assertEquals(start,assertNotNull(prop).value,"and none of it may change the colour")
     }
@@ -234,7 +241,8 @@ class ColorEditTest {
         }
         val triangle = screen.children.single()
         fun press(x: Measure,y: Measure) = context(KeyModifiers(),Position(x,y)) {
-            triangle.mouseDown(MouseButton.LEFT)
+            triangle.pointerUp(PointerButton.PRIMARY)
+            triangle.pointerDown(PointerButton.PRIMARY)
         }
         press(triangle.rect.left + triangle.rect.width / 2,triangle.rect.top)
         assertEquals(Color.RED,assertNotNull(prop).value,"the top corner is the red hue")
@@ -269,7 +277,7 @@ class ColorEditTest {
         // The same height as the bar, but well to its left: outside the widget altogether.
         val beside = Position(bar.rect.left - 30.px,bar.rect.top + bar.rect.height / 2)
         context(KeyModifiers(),beside) {
-            assertFalse(bar.mouseDown(MouseButton.LEFT),"only a press on the bar may move the hue")
+            assertFalse(bar.pointerDown(PointerButton.PRIMARY),"only a press on the bar may move the hue")
         }
         assertEquals(start,assertNotNull(prop).value,"and it must not have changed the colour")
     }
@@ -285,7 +293,7 @@ class ColorEditTest {
         }
         val bar = screen.children.single()
         val quarter = Position(bar.rect.left + bar.rect.width / 2,bar.rect.top + bar.rect.height / 4)
-        context(KeyModifiers(),quarter) { assertTrue(bar.mouseDown(MouseButton.LEFT)) }
+        context(KeyModifiers(),quarter) { assertTrue(bar.pointerDown(PointerButton.PRIMARY)) }
         assertEquals(0.25,assertNotNull(prop).value.hDouble,0.02,"the hue follows the height on a vertical bar")
         // Saturation, value and alpha stay where they were.
         assertEquals(start.sDouble,assertNotNull(prop).value.sDouble,0.05)
@@ -305,7 +313,7 @@ class ColorEditTest {
         val bar = screen.children.single()
         val above = Position(bar.rect.left + bar.rect.width / 2,bar.rect.top - 30.px)
         context(KeyModifiers(),above) {
-            assertFalse(bar.mouseDown(MouseButton.LEFT),"the bar is not the whole column above it")
+            assertFalse(bar.pointerDown(PointerButton.PRIMARY),"the bar is not the whole column above it")
         }
         assertEquals(start,assertNotNull(prop).value,"and it must not have changed the colour")
     }
@@ -321,7 +329,7 @@ class ColorEditTest {
         }
         val bar = screen.children.single()
         val third = Position(bar.rect.left + bar.rect.width / 3,bar.rect.top + bar.rect.height / 2)
-        context(KeyModifiers(),third) { assertTrue(bar.mouseDown(MouseButton.LEFT)) }
+        context(KeyModifiers(),third) { assertTrue(bar.pointerDown(PointerButton.PRIMARY)) }
         val moved = assertNotNull(prop).value
         assertEquals(1.0 / 3,moved.hDouble,0.02,"the hue follows the position")
         assertEquals(40,moved.aInt,"the alpha is untouched")

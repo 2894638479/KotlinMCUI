@@ -8,7 +8,7 @@ import io.github.u2894638479.kotlinmcui.dsl.*
 import io.github.u2894638479.kotlinmcui.dsl.decorator.*
 import io.github.u2894638479.kotlinmcui.dsl.ui.*
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.math.Color
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
@@ -135,20 +135,17 @@ class DslDecoratorTest {
     }
 
     @Test
-    fun `transform converts the render mouse into the subtree space`() {
-        var observed: Position? = null
+    fun `transform preserves rendering and reports the same input geometry`() {
+        var rendered = false
         val screen = buildScreen {
-            val box = Box(Modifier.size(50.px, 50.px)) {}.change { object : DslComponent by it {
-                context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
-                override fun <RP> render() { observed = mouse }
-            } }
-            box.move(30.px, 0.px)
+            Box(Modifier.size(50.px, 50.px)) {}.change { inner -> object : DslComponent by inner {
+                context(backend: DslRootRenderer<RP>, renderParam: RP)
+                override fun <RP> render() { rendered = true }
+            } }.move(30.px, 0.px)
         }
-        val seen = assertNotNull(observed)
-        // The frame renders with the mouse at the origin, so a 30px translation
-        // must show up as -30px inside the transformed subtree.
-        assertEquals(-30.px, seen.x)
-        assertEquals(0.px, seen.y)
+        assertTrue(rendered)
+        val transform = assertNotNull(screen.children[0].relativeTransform(screen))
+        assertEquals(30.px, (transform * Position(0.px, 0.px)).x)
     }
 
     @Test
@@ -167,13 +164,16 @@ class DslDecoratorTest {
             } }
             box.move(10.px, 20.px)
         }
-        val target = Position(30.px, 50.px)
-        context(target) { screen.children[0].mouseScrollVertical(1.0) }
-        context(target) { screen.children[0].dropFiles(emptyArray()) }
+        val target = screen.children[0].rect.run { Position(left + 30.px, top + 50.px) }
+        val handle = TestRoot.children.collect(screen)
+        try {
+            TestRoot.root.dispatchScrollVertical(target, 1.0)
+            TestRoot.root.dispatchDropFiles(target, emptyArray())
+        } finally { TestRoot.children.remove(handle) }
 
-        assertEquals(20.px, assertNotNull(scrolled).x)
-        assertEquals(30.px, assertNotNull(scrolled).y)
-        assertEquals(20.px, assertNotNull(dropped).x)
-        assertEquals(30.px, assertNotNull(dropped).y)
+        assertEquals(screen.children[0].rect.left + 20.px, assertNotNull(scrolled).x)
+        assertEquals(screen.children[0].rect.top + 30.px, assertNotNull(scrolled).y)
+        assertEquals(screen.children[0].rect.left + 20.px, assertNotNull(dropped).x)
+        assertEquals(screen.children[0].rect.top + 30.px, assertNotNull(dropped).y)
     }
 }

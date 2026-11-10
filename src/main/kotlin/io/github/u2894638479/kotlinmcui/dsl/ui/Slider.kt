@@ -15,7 +15,7 @@ import io.github.u2894638479.kotlinmcui.dsl.local
 import io.github.u2894638479.kotlinmcui.dsl.translateGlobal
 import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.math.Axis
 import io.github.u2894638479.kotlinmcui.math.*
@@ -83,7 +83,7 @@ fun Slider(
     object : SliderImpl(delegate, axis, progress, 0.0 /* arrows owned by stepUp/stepDown below */, color.value, buttonSize, status) {
         override val knobColor get() = color.value
 
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> renderBackground() {
             val rect = instance.rect
             backend.renderButton(rect, keyFocused, false, backgroundColor)
@@ -132,7 +132,8 @@ private open class SliderImpl(
     val status: Status
 ): DslComponent by delegate {
     class Status {
-        var alreadyDown = false
+        var activePointer: PointerId? = null
+        var primaryDown = false
         var keyFocused = false
     }
     override val narratable get() = true
@@ -142,10 +143,10 @@ private open class SliderImpl(
     protected open val knobColor get() = buttonColor
 
     var progress by progress
-    var alreadyDown by status::alreadyDown
+    var activePointer by status::activePointer
     var keyFocused by status::keyFocused
 
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     fun <RP> renderButton() {
         val progress = this.progress
         val buttonRect = when(axis) {
@@ -165,13 +166,13 @@ private open class SliderImpl(
         backend.renderButton(buttonRect, instance.isHighlighted, true, knobColor)
     }
 
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     open fun <RP> renderBackground() {
         val rect = instance.rect
         backend.renderButton(rect, keyFocused, false, buttonColor)
     }
 
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         renderBackground()
         renderButton()
@@ -187,39 +188,40 @@ private open class SliderImpl(
         this.progress = value.coerceIn(0.0..1.0)
     }
 
-    context(eventModifier: KeyModifiers, mouse: Position)
-    override fun mouseDown(mouseButton: MouseButton): Boolean {
-        if (mouseButton != MouseButton.LEFT) return delegate.mouseDown(mouseButton)
-        if (delegate.mouseDown(mouseButton)) return true
-        if (mouse in instance.rect) {
-            instance.dataStore?.root?.rootUtils?.playButtonSound()
-            alreadyDown = true
-            setProgress(mouse)
-            instance.dataStore?.root?.capturePointer(MouseButton.LEFT, instance)
-            return true
+    override fun onPointer(event: PointerEvent): PointerResult {
+        val endingAction = event.id == activePointer && (event is PointerEvent.Cancel ||
+            event is PointerEvent.Up && event.button == PointerButton.PRIMARY)
+        val endingPointer = event.id == activePointer && (event is PointerEvent.Cancel ||
+            event is PointerEvent.Up && event.buttons.isEmpty())
+        try {
+            val delegated = delegate.onPointer(event)
+            if (delegated != PointerResult.IGNORED) return delegated
+            return when (event) {
+                is PointerEvent.Down -> {
+                    if (activePointer != null && activePointer != event.id) PointerResult.HANDLED
+                    else if (event.button != PointerButton.PRIMARY || event.position !in instance.rect) PointerResult.IGNORED
+                    else {
+                        activePointer = event.id
+                        status.primaryDown = true
+                        instance.dataStore?.root?.rootUtils?.playButtonSound()
+                        setProgress(event.position)
+                        PointerResult.CAPTURE
+                    }
+                }
+                is PointerEvent.Move -> if (event.id == activePointer && status.primaryDown) {
+                    setProgress(event.position)
+                    PointerResult.HANDLED
+                } else PointerResult.IGNORED
+                is PointerEvent.Up -> if (endingAction && status.primaryDown) {
+                    setProgress(event.position)
+                    PointerResult.HANDLED
+                } else PointerResult.IGNORED
+                else -> PointerResult.IGNORED
+            }
+        } finally {
+            if (endingAction) status.primaryDown = false
+            if (endingPointer) activePointer = null
         }
-        return false
-    }
-
-    context(mouse: Position)
-    override fun mouseMove() {
-        delegate.mouseMove()
-        if(!alreadyDown) return
-        setProgress(mouse)
-    }
-
-    context(eventModifier: KeyModifiers, mouse: Position)
-    override fun mouseUp(mouseButton: MouseButton): Boolean {
-        val delegated = delegate.mouseUp(mouseButton)
-        if (mouseButton != MouseButton.LEFT) return delegated
-        val wasDown = alreadyDown
-        alreadyDown = false
-        return delegated || wasDown
-    }
-
-    override fun pointerCancel(mouseButton: MouseButton) {
-        delegate.pointerCancel(mouseButton)
-        if (mouseButton == MouseButton.LEFT) alreadyDown = false
     }
 
     override val focusable get() = true
@@ -280,7 +282,7 @@ private fun gradientStops(current: Color, prop: ColorProp<Double>): List<Color> 
     else -> listOf(prop.set(current, 0.0), prop.set(current, 1.0))
 }
 
-context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+context(backend: DslRootRenderer<RP>, renderParam: RP)
 private fun <RP> drawGradient(axis: Axis, rect: Rect, stops: List<Color>) {
     val segments = stops.size - 1
     if (segments <= 0) return

@@ -7,7 +7,6 @@ import io.github.u2894638479.kotlinmcui.context.DslIdContext
 import io.github.u2894638479.kotlinmcui.context.DslScaleContext
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.rect.contains
 
@@ -18,7 +17,7 @@ import io.github.u2894638479.kotlinmcui.math.rect.contains
  * It combines multiple specialised interfaces:
  * - [DslComponentNavigator] — focus traversal views
  * - [DslComponentAlign] — alignment and layout measurement
- * - [DslComponentEvent] — input event handling (mouse, keyboard, scroll)
+ * - [DslComponentEvent] — input callbacks (pointer, keyboard, scroll)
  * - [DslComponentGlobalEvent] — global state change notifications (focus, hover)
  * - [DslComponentMetadata] — identity, modifiers, accessibility properties
  * - [DslIdContext] / [DslScaleContext] — contextual identity and scale
@@ -39,26 +38,7 @@ interface DslComponent: DslComponentNavigator, DslComponentAlign, DslComponentEv
      */
     val dataStore: DslDataStore? get() = null
 
-    /**
-     * Deliver a captured release to the component identified by [target].
-     *
-     * This is the directed counterpart of the ordinary child-order [DslComponentEvent.mouseUp]: the
-     * release follows the current tree to the owner recorded for the press, instead of stopping at
-     * whatever sibling happens to consume it now. Returns `null` when [target] is not in this subtree,
-     * otherwise the target's own `mouseUp` result.
-     *
-     * The default matches this component's outermost [instance] and recurses through its materialized
-     * children. A wrapper that rewrites or suppresses descendant events, or that changes pointer
-     * coordinates, must override this together with its `mouseUp`; transform wrappers invert their
-     * own transform once before descending. A wrapper that only adds side effects to `mouseUp` is
-     * reached because the default dispatches through the outermost instance.
-     */
-    context(eventModifier: KeyModifiers, mouse: Position)
-    fun mouseUpTo(target: DslId, mouseButton: MouseButton): Boolean? {
-        if(instance.identity == target) return instance.mouseUp(mouseButton)
-        for(child in instance.children) child.mouseUpTo(target, mouseButton)?.let { return it }
-        return null
-    }
+    fun visitInput(visitor: InputTraversal) = visitor.node(instance, instance.children)
 
     /** Build children and initialise state. Called once before layout. */
     fun build() {}
@@ -77,10 +57,11 @@ interface DslComponent: DslComponentNavigator, DslComponentAlign, DslComponentEv
     /** Perform vertical layout for this component and its children. */
     fun layoutVertical() {}
 
-    override fun <T> testHit(mouse: Position, get: (DslComponent) -> T?) =
-        if(mouse in instance.rect) get(instance) else null
+    override fun <T> testHit(mouse: Position, get: (DslComponent) -> T?): T? =
+        InputTree(instance).hits(mouse).firstNotNullOfOrNull { get(it.component) }
 
-    override fun <T> testHit(get: (DslComponent) -> T?) = get(instance)
+    override fun <T> testHit(get: (DslComponent) -> T?): T? =
+        InputTree(instance).nodes.firstNotNullOfOrNull { get(it.component) }
 
     override val viewHorizontal get() = listOf<List<DslComponent>>()
     override val viewVertical get() = listOf<List<DslComponent>>()
@@ -108,11 +89,11 @@ private val DslComponent.treeState: DslRootState
 val DslComponent.isFocused get() = focusable && treeState.focused == identity
 
 /**
- * Whether the mouse is currently hovering over this component.
+ * Whether at least one pointer currently points at this component.
  *
  * Fails loudly when the component belongs to no mounted tree, for the same reason as [isFocused].
  */
-val DslComponent.isHovered get() = treeState.hovered == identity
+val DslComponent.isHovered get() = treeState.isHovered(identity)
 
 /**
  * Whether this component is visually highlighted (focused or hovered).

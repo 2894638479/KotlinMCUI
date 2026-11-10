@@ -14,7 +14,7 @@ import io.github.u2894638479.kotlinmcui.dsl.newChildId
 import io.github.u2894638479.kotlinmcui.dsl.translate
 import io.github.u2894638479.kotlinmcui.dsl.ui.*
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.math.Axis
 import io.github.u2894638479.kotlinmcui.math.Color
 import io.github.u2894638479.kotlinmcui.math.ColorArray
@@ -245,10 +245,15 @@ private fun <RP> DslRootRenderer<RP>.paletteTriangle(
  * A subclass supplies the shape: [pointAt] maps the pointer into it, [colorAt] turns a point of it
  * into a colour, and its own `render` draws it.
  */
+private class PaletteDrag {
+    var id: PointerId? = null
+    var primaryDown = false
+}
+
 private abstract class Palette(
     private val delegate: DslComponent,
     private val prop: StableRW<Color>,
-    private val dragging: StableRW<Boolean>,
+    private val dragging: StableRW<PaletteDrag>,
 ) : DslComponent by delegate {
 
     /** Where [x],[y] (0..1 across the palette) is on the shape: its nearest point when [clamp], null when a press there is not ours. */
@@ -266,34 +271,35 @@ private abstract class Palette(
         return color
     }
 
-    context(eventModifier: KeyModifiers, mouse: Position)
-    override fun mouseDown(mouseButton: MouseButton): Boolean {
-        if(mouseButton != MouseButton.LEFT) return false
-        // Arm the drag only for a press this palette actually takes: a press elsewhere still reaches
-        // here first, and a flag armed there would make this component swallow that press's release.
-        if(pick(mouse,clamp = false) == null) return false
-        dragging.value = true
-        instance.dataStore?.root?.capturePointer(MouseButton.LEFT, instance)
-        return true
+    override fun onPointer(event: PointerEvent): PointerResult {
+        val drag = dragging.value
+        val endingAction = event.id == drag.id && (event is PointerEvent.Cancel ||
+            event is PointerEvent.Up && event.button == PointerButton.PRIMARY)
+        val endingPointer = event.id == drag.id && (event is PointerEvent.Cancel ||
+            event is PointerEvent.Up && event.buttons.isEmpty())
+        try {
+            val delegated = delegate.onPointer(event)
+            if (delegated != PointerResult.IGNORED) return delegated
+            return when (event) {
+                is PointerEvent.Down -> {
+                    if (drag.id != null && drag.id != event.id) PointerResult.HANDLED
+                    else if (event.button != PointerButton.PRIMARY || pick(event.position, false) == null) PointerResult.IGNORED
+                    else { drag.id = event.id; drag.primaryDown = true; PointerResult.CAPTURE }
+                }
+                is PointerEvent.Move -> if (event.id == drag.id && drag.primaryDown) {
+                    pick(event.position, true); PointerResult.HANDLED
+                } else PointerResult.IGNORED
+                is PointerEvent.Up -> if (endingAction && drag.primaryDown) {
+                    pick(event.position, true); PointerResult.HANDLED
+                } else PointerResult.IGNORED
+                else -> PointerResult.IGNORED
+            }
+        } finally {
+            if (endingAction) drag.primaryDown = false
+            if (endingPointer) drag.id = null
+        }
     }
 
-    context(mouse: Position)
-    override fun mouseMove() {
-        if(!dragging.value) return
-        pick(mouse,clamp = true)
-    }
-
-    context(eventModifier: KeyModifiers, mouse: Position)
-    override fun mouseUp(mouseButton: MouseButton): Boolean {
-        if(mouseButton != MouseButton.LEFT || !dragging.value) return false
-        dragging.value = false
-        return true
-    }
-
-    override fun pointerCancel(mouseButton: MouseButton) {
-        delegate.pointerCancel(mouseButton)
-        if(mouseButton == MouseButton.LEFT) dragging.value = false
-    }
 }
 
 /** The hue circle is not linear in RGB, but each 60° sector between two primary hues is. */
@@ -319,7 +325,7 @@ object Colors {
         return collect(object : Palette(
             DslComponentImpl(newChildId(id),modifier.padding(unit * 3),ctx),
             prop,
-            local(newChildId(id)) { false },
+            local(newChildId(id)) { PaletteDrag() },
         ) {
             /** The square is the whole rectangle, so its nearest point is a plain coerce. */
             override fun pointAt(x: Double, y: Double, clamp: Boolean) =
@@ -327,7 +333,7 @@ object Colors {
 
             override fun colorAt(x: Double, y: Double) = squareColor(hue.value,x,y,prop.value.aDouble)
 
-            context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+            context(backend: DslRootRenderer<RP>, renderParam: RP)
             override fun <RP> render() {
                 val color = prop.value
                 // The square has no hue of its own: it is the last chromatic one the colour had.
@@ -355,13 +361,13 @@ object Colors {
         return collect(object : Palette(
             DslComponentImpl(newChildId(id),modifier.padding(unit * 3),ctx),
             prop,
-            local(newChildId(id)) { false },
+            local(newChildId(id)) { PaletteDrag() },
         ) {
             override fun pointAt(x: Double, y: Double, clamp: Boolean) = unitTrianglePoint(x,y,clamp)
 
             override fun colorAt(x: Double, y: Double) = triangleColor(hue.value,x,y,prop.value.aDouble)
 
-            context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+            context(backend: DslRootRenderer<RP>, renderParam: RP)
             override fun <RP> render() {
                 val rect = instance.rect
                 val color = prop.value
@@ -393,7 +399,7 @@ object Colors {
         return collect(object : Palette(
             DslComponentImpl(newChildId(id),modifier.padding(unit * 3),ctx),
             prop,
-            local(newChildId(id)) { false },
+            local(newChildId(id)) { PaletteDrag() },
         ) {
             override fun pointAt(x: Double, y: Double, clamp: Boolean): Pair<Double,Double>? {
                 // The bar is the whole rectangle: only one axis carries the hue, but a press beside the
@@ -405,7 +411,7 @@ object Colors {
 
             override fun colorAt(x: Double, y: Double) = prop.value.changeHSV(h = if(axis == Axis.Horizontal) x else y)
 
-            context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+            context(backend: DslRootRenderer<RP>, renderParam: RP)
             override fun <RP> render() {
                 val rect = instance.rect
                 repeat(HUE_SECTORS) { index ->
@@ -453,7 +459,7 @@ object Colors {
         return collect(object : Palette(
             DslComponentImpl(newChildId(id),modifier.padding(unit * 3),ctx),
             prop,
-            local(newChildId(id)) { false },
+            local(newChildId(id)) { PaletteDrag() },
         ) {
             override fun pointAt(x: Double, y: Double, clamp: Boolean) = unitTrianglePoint(x,y,clamp)
 
@@ -462,7 +468,7 @@ object Colors {
                 return Color(red,green,blue,prop.value.aDouble)
             }
 
-            context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+            context(backend: DslRootRenderer<RP>, renderParam: RP)
             override fun <RP> render() {
                 val rect = instance.rect
                 val alpha = prop.value.aDouble
@@ -516,24 +522,24 @@ object Colors {
         val mode = local(newChildId(id)) { picker }
         return Column(id = id) {
             Row(Modifier.padding(2.scaled)) {
-                ColorRect(Modifier.size(20.scaled,20.scaled).padding(1.scaled),prop.value,newChildId(id))
-                ColorText(prop,Modifier.weight(1.0),newChildId(id))
+                ColorRect(Modifier.size(20.scaled,20.scaled).padding(1.scaled),prop.value,"preview")
+                ColorText(prop,Modifier.weight(1.0),"hex")
             }
             Row(Modifier.padding(2.scaled)) {
                 when(mode.value) {
-                    ColorPicker.Square -> ColorSquare(prop,Modifier.size(80.scaled,80.scaled),newChildId(id))
-                    ColorPicker.Triangle -> ColorTriangle(prop,Modifier.size(80.scaled,80.scaled),newChildId(id))
+                    ColorPicker.Square -> ColorSquare(prop,Modifier.size(80.scaled,80.scaled),"palette")
+                    ColorPicker.Triangle -> ColorTriangle(prop,Modifier.size(80.scaled,80.scaled),"palette")
                 }
                 // The palettes only move saturation and value, so the hue needs its own handle.
-                ColorHue(prop,Modifier.size(14.scaled,80.scaled),Axis.Vertical,newChildId(id))
+                ColorHue(prop,Modifier.size(14.scaled,80.scaled),Axis.Vertical,"hue")
                 Column(Modifier.padding(2.scaled)) {
                     Editors.EnumButton(
                         mode,
                         translate("kotlinmcui.widget.color.picker"),
                         { translate("kotlinmcui.widget.color.${it.name.lowercase()}") },
-                        newChildId(id),
+                        "mode",
                     )
-                    channelSlider(ADouble,prop,Axis.Horizontal,Modifier.width(60.scaled),newChildId(id),label = true)
+                    channelSlider(ADouble,prop,Axis.Horizontal,Modifier.width(60.scaled),"alpha",label = true)
                 }
             }
             val scrollerProp = local(newChildId(id)) { Scroller.empty }

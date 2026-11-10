@@ -25,26 +25,17 @@ class InputTypesTest {
     }
 
     @Test
-    fun `mouse buttons map to their platform index`() {
-        assertEquals(MouseButton.LEFT, MouseButton.from(0))
-        assertEquals(MouseButton.MIDDLE, MouseButton.from(2))
-        assertEquals(MouseButton.BUTTON7, MouseButton.from(6))
-        assertFailsWith<IllegalStateException> { MouseButton.from(99) }
+    fun `pointer button names are platform neutral`() {
+        assertEquals(7, PointerButton.entries.size)
+        assertEquals(PointerButton.PRIMARY, PointerButton.entries[0])
+        assertEquals(PointerButton.BUTTON7, PointerButton.entries[6])
     }
 
     @Test
-    fun `isMouseDown accepts a MouseButton`() {
-        var lastIndex = -1
-        val input = object : DslRootInput {
-            override fun isKeyDown(key: Key) = false
-            override fun isMouseDown(mouse: Int): Boolean {
-                lastIndex = mouse
-                return true
-            }
-            override val mouse = Position(0.px, 0.px)
-            override fun setPreeditArea(rect: Rect) {}
-        }
-        assertTrue(input.isMouseDown(MouseButton.RIGHT))
-        assertEquals(1, lastIndex, "the typed overload must forward the platform index")
+    fun `pressure defaults follow the button snapshot`() {
+        val position = Position(0.px, 0.px)
+        val down = PointerEvent.Down(PointerId(1), PointerKind.PEN, position, PointerButton.PRIMARY, setOf(PointerButton.PRIMARY), true)
+        assertEquals(0.5f, down.pressure)
+        assertEquals(0f, PointerEvent.Up(down.id, down.kind, position, down.button, emptySet(), true).pressure)
     }
 }

@@ -7,7 +7,7 @@ import io.github.u2894638479.kotlinmcui.integration.TestRoot
 import io.github.u2894638479.kotlinmcui.dsl.ui.Slider
 import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.math.Axis
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
@@ -62,12 +62,12 @@ class DslSliderTest {
 
     private fun press(screen: DslScreen, at: Position): Boolean {
         val bar = screen.children[0]
-        return context(KeyModifiers(), at) { bar.mouseDown(MouseButton.LEFT) }
+        return context(KeyModifiers(), at) { bar.pointerDown(PointerButton.PRIMARY) }
     }
 
     private fun move(screen: DslScreen, at: Position) {
         val bar = screen.children[0]
-        context(at) { bar.mouseMove() }
+        context(at) { bar.pointerMove() }
     }
 
     // ── Drag ────────────────────────────────────────────────────────────
@@ -126,7 +126,7 @@ class DslSliderTest {
         move(screen, Position(r.left - 200.px, r.top + 1.px))
         assertEquals(0.0, prop.v)
 
-        context(KeyModifiers(), Position(r.left + 1.px, r.top + 1.px)) { bar.mouseUp(MouseButton.LEFT) }
+        context(KeyModifiers(), Position(r.left + 1.px, r.top + 1.px)) { bar.pointerUp(PointerButton.PRIMARY) }
         move(screen, Position(r.right + 200.px, r.top + 1.px))
         assertEquals(0.0, prop.v, "a released slider must ignore further mouse moves")
     }

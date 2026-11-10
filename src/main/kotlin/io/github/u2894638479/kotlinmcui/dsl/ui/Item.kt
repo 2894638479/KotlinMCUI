@@ -33,7 +33,7 @@ fun Item(
     enchanted:Boolean = false,
     id:Any
 ) = collect(object : DslComponent by DslComponentImpl(newChildId(id),modifier,ctx) {
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         backend.renderItem(instance.rect,item,count,damage,enchanted)
     }

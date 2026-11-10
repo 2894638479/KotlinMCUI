@@ -18,10 +18,9 @@ fun MyComponent(
     object: DslComponent by it {
         var prop by local { false }
 
-        context(eventModifier: KeyModifiers, mouse: Position)
-        override fun mouseDown(mouseButton: MouseButton): Boolean {
-            //...
-            return it.mouseDown(mouseButton)
+        override fun onPointer(event: PointerEvent): PointerResult {
+            // 这里只处理自身；需要点击时可直接使用 clickable。
+            return it.onPointer(event)
         }
     }
 }
@@ -37,10 +36,9 @@ fun DslChild.myDecorator(
     object: DslComponent by it {
         var prop by local { false }
 
-        context(eventModifier: KeyModifiers, mouse: Position)
-        override fun mouseDown(mouseButton: MouseButton): Boolean {
-            //...
-            return it.mouseDown(mouseButton)
+        override fun onPointer(event: PointerEvent): PointerResult {
+            // 这里只处理自身；需要点击时可直接使用 clickable。
+            return it.onPointer(event)
         }
     }
 }
@@ -68,13 +66,11 @@ fun MyColumn(
 ## `this` `super` `instance` `delegate`的区别
 `DslComponent`有`instance`这个成员。设计这个成员是因为每次委托都产生一个新对象，所以一级装饰无法获得后级装饰的结果。
 ```kotlin
-context(eventModifier: KeyModifiers, mouse: Position)
-override fun mouseDown(mouseButton: MouseButton): Boolean {
-    if(delegate.focusable) {
-        // ...
-        return true
+override fun onPointer(event: PointerEvent): PointerResult {
+    if (instance.focusable && event is PointerEvent.Down) {
+        return PointerResult.HANDLED
     }
-    return delegate.mouseDown(mouseButton)
+    return delegate.onPointer(event)
 }
 ```
 在下一级装饰中
@@ -100,7 +96,7 @@ override val focusable get() = true
 框架有两个绘制原语：四边形与三角形列表。矩形、贴图、九宫格都由四边形表达，**任意三角形与多边形不在其中**——仿射映射只能把矩形映成平行四边形。四边形与三角形列表各有无纹理、带纹理两个重载，格式由重载固定：
 
 ```kotlin
-context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+context(backend: DslRootRenderer<RP>, renderParam: RP)
 override fun <RP> render() {
     // 凸多边形：一个顶点一种颜色，内部展开成三角扇
     backend.fillPolygon(points, colors)

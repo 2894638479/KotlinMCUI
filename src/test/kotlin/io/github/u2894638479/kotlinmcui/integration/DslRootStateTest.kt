@@ -1,4 +1,6 @@
 package io.github.u2894638479.kotlinmcui.integration
+import io.github.u2894638479.kotlinmcui.input.PointerId
+
 
 import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
 import io.github.u2894638479.kotlinmcui.component.DslComponent
@@ -82,9 +84,9 @@ class DslRootStateTest {
         }
         val target = screen.children.single().identity
 
-        mounted(screen) { TestRoot.setFocus(target, FocusSource.MOUSE) }
+        mounted(screen) { TestRoot.setFocus(target, FocusSource.POINTER) }
 
-        assertEquals(listOf<Pair<DslId?, FocusSource>>(target to FocusSource.MOUSE), seen)
+        assertEquals(listOf<Pair<DslId?, FocusSource>>(target to FocusSource.POINTER), seen)
     }
 
     /**
@@ -100,7 +102,7 @@ class DslRootStateTest {
         val screen = buildScreen {
             Spacer(Modifier.size(10.px, 10.px), "root-state").change {
                 object : DslComponent by it {
-                    override fun globalHoverChanged(newHover: DslId?) {
+                    override fun globalHoverChanged(pointerId: PointerId, newHover: DslId?) {
                         seen += newHover
                     }
                 }
@@ -118,8 +120,8 @@ class DslRootStateTest {
     @Test
     fun `two state instances do not share their slots`() {
         val seen = mutableListOf<DslId?>()
-        val a = DslRootState(onFocusChanged = { id, _ -> seen += id }, onHoverChanged = {}, onNarrate = {})
-        val b = DslRootState(onFocusChanged = { _, _ -> }, onHoverChanged = { _ -> }, onNarrate = {})
+        val a = DslRootState(onFocusChanged = { id, _ -> seen += id }, onHoverChanged = { _, _ -> }, onNarrate = {})
+        val b = DslRootState(onFocusChanged = { _, _ -> }, onHoverChanged = { _, _ -> }, onNarrate = {})
         val id = DslId("only-a")
 
         a.setFocus(id)

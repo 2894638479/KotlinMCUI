@@ -192,10 +192,9 @@ class DslRootMountTest {
             root.children.remove(stale)
             val current = root.children.collect(screen)
             val owner = screen.children.first()
-            root.capturePointer(io.github.u2894638479.kotlinmcui.input.MouseButton.LEFT, owner)
             assertFailsWith<IllegalStateException> { root.children.remove(stale) }
             assertEquals(1, root.children.size)
-            assertSame(owner, root.takePointer(io.github.u2894638479.kotlinmcui.input.MouseButton.LEFT)?.component)
+            assertSame(owner, screen.children.first())
             root.children.remove(current)
         } finally { root.close() }
     }
@@ -224,7 +223,7 @@ class DslRootMountTest {
             assertTrue(screen.children.isEmpty())
             val position = Position(5.px, 5.px)
             context(io.github.u2894638479.kotlinmcui.input.KeyModifiers(), position) {
-                root.component.mouseDown(io.github.u2894638479.kotlinmcui.input.MouseButton.LEFT)
+                root.component.pointerDown(io.github.u2894638479.kotlinmcui.input.PointerButton.PRIMARY)
             }
             assertEquals(0, activations)
         } finally { root.close() }

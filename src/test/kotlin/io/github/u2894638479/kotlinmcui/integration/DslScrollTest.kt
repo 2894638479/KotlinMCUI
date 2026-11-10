@@ -116,7 +116,7 @@ class DslScrollTest {
             scrollerProp = local { Scroller.empty }
             ScrollableColumn(Modifier.size(200.px, 100.px), scrollerProp, local.animatable { 0.0 }) {
                 repeat(10) { i ->
-                    Box(Modifier.size(200.px, 20.px)) { TextFlatten { "item $i".emit() } }
+                    Box(Modifier.size(200.px, 20.px), id = i) { TextFlatten { "item $i".emit() } }
                 }
             }
         }

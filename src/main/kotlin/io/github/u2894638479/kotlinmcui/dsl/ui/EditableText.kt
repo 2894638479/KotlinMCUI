@@ -10,7 +10,7 @@ import io.github.u2894638479.kotlinmcui.context.*
 import io.github.u2894638479.kotlinmcui.dsl.*
 import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.input.PreeditInfo
 import io.github.u2894638479.kotlinmcui.math.Color
 import io.github.u2894638479.kotlinmcui.math.Measure
@@ -41,7 +41,7 @@ fun DslChild.editBoxBackground(width: Measure = 1.scaled, padding: Measure = wid
     val frameColor = Color(0xA0,0xA0,0xA0).mixed
     val innerColor = Color.BLACK.mixed
     object: DslComponent by it {
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> render() {
             backend.fillRect(instance.rect.expand(padding), if(instance.isHighlighted) highlightColor else frameColor)
             backend.fillRect(instance.rect.expand(padding - width), innerColor)
@@ -134,7 +134,8 @@ fun EditableText(
     val info by local { object {
         var blinkBeginNano = ctx.dataStore.frameBeginNano
         var alignedLines = listOf<Pair<DslTextLine, List<AlignableChar>>>()
-        var mouseDown: Unit? = null
+        var activePointer: PointerId? = null
+        var primaryDown = false
     }}
     val font = ctx.dataStore.requireRenderer().getFont(fontName)
     val blink = (((ctx.dataStore.frameBeginNano - info.blinkBeginNano) / blinkCycle.inWholeNanoseconds) % 2L) == 0L
@@ -162,7 +163,7 @@ fun EditableText(
 
             // ── Render ──────────────────────────────────────────────────
 
-            context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+            context(backend: DslRootRenderer<RP>, renderParam: RP)
             override fun <RP> render() {
                 editable.addUndo()
                 val font = backend.getFont(fontName)
@@ -200,8 +201,8 @@ fun EditableText(
             override val preeditArea get() = cursorRect()
             override val selfRenderPreedit get() = preeditSelfRendered
 
-            override fun globalPreedit(info: PreeditInfo) {
-                if (preeditSelfRendered && instance.isFocused) {
+            override fun preedit(info: PreeditInfo) {
+                if (preeditSelfRendered) {
                     val text = info.toString()
                     val cursor = editable.cursor2 ?: editable.cursor
                     editable.insert(text)
@@ -293,42 +294,45 @@ fun EditableText(
                 return cursorPos != origPos
             }
 
-            // ── Mouse ───────────────────────────────────────────────────
-
-            context(eventModifier: KeyModifiers, mouse: Position)
-            override fun mouseDown(mouseButton: MouseButton): Boolean {
-                if (mouseButton != MouseButton.LEFT || mouse !in instance.rect) return delegate.mouseDown(mouseButton)
-                editable.check()
-                blinkBeginNano = System.nanoTime()
-                mouseDown = Unit
-                cursorPos = mouseHitPos(mouse, alignedLines)
-                editable.cursor2 = null
-                instance.dataStore?.root?.capturePointer(MouseButton.LEFT, instance)
-                return true
-            }
-
-            context(eventModifier: KeyModifiers, mouse: Position)
-            override fun mouseUp(mouseButton: MouseButton): Boolean {
-                val delegated = delegate.mouseUp(mouseButton)
-                if (mouseButton != MouseButton.LEFT) return delegated
-                val wasDown = mouseDown == Unit
-                mouseDown = null
-                return delegated || wasDown
-            }
-
-            override fun pointerCancel(mouseButton: MouseButton) {
-                delegate.pointerCancel(mouseButton)
-                if (mouseButton == MouseButton.LEFT) mouseDown = null
-            }
-
-            context(mouse: Position)
-            override fun mouseMove() {
-                mouseDown ?: return
-                editable.check()
-                blinkBeginNano = System.nanoTime()
-                editable.run { if (cursor2 == null) cursor2 = cursor }
-                cursorPos = mouseHitPos(mouse, alignedLines)
-                delegate.mouseMove()
+            override fun onPointer(event: PointerEvent): PointerResult {
+                val endingAction = event.id == activePointer && (event is PointerEvent.Cancel ||
+                    event is PointerEvent.Up && event.button == PointerButton.PRIMARY)
+                val endingPointer = event.id == activePointer && (event is PointerEvent.Cancel ||
+                    event is PointerEvent.Up && event.buttons.isEmpty())
+                try {
+                    val delegated = delegate.onPointer(event)
+                    if (delegated != PointerResult.IGNORED) return delegated
+                    return when (event) {
+                        is PointerEvent.Down -> {
+                            if (activePointer != null && activePointer != event.id) PointerResult.HANDLED
+                            else if (event.button != PointerButton.PRIMARY || event.position !in instance.rect) PointerResult.IGNORED
+                            else {
+                                activePointer = event.id
+                                primaryDown = true
+                                editable.check()
+                                blinkBeginNano = System.nanoTime()
+                                cursorPos = mouseHitPos(event.position, alignedLines)
+                                editable.cursor2 = null
+                                PointerResult.CAPTURE
+                            }
+                        }
+                        is PointerEvent.Move -> if (event.id == activePointer && primaryDown) {
+                            editable.check()
+                            blinkBeginNano = System.nanoTime()
+                            editable.run { if (cursor2 == null) cursor2 = cursor }
+                            cursorPos = mouseHitPos(event.position, alignedLines)
+                            PointerResult.HANDLED
+                        } else PointerResult.IGNORED
+                        is PointerEvent.Up -> if (endingAction && primaryDown) {
+                            cursorPos = mouseHitPos(event.position, alignedLines)
+                            PointerResult.HANDLED
+                        } else PointerResult.IGNORED
+                        else -> PointerResult.IGNORED
+                    }
+                } finally {
+                    if (endingAction) primaryDown = false
+                    if (endingPointer) activePointer = null
+                }
             }
         })
     }

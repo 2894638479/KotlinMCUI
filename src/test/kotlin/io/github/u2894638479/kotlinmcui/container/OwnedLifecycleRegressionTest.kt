@@ -6,7 +6,7 @@ import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.input.PreeditInfo
 import io.github.u2894638479.kotlinmcui.integration.TestPlatform
 import io.github.u2894638479.kotlinmcui.integration.TestRoot
@@ -24,6 +24,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.test.assertNull
 
 /**
  * A terminal screen leaves its root's ownership set, and retained root handles stay terminal doors.
@@ -143,17 +144,17 @@ class OwnedLifecycleRegressionTest {
         root.close()
 
         val composing = PreeditInfo(listOf(CodePoints.Const("ni")), 0, 2)
-        assertFailsWith<IllegalStateException>("IME preedit") { component.globalPreedit(composing) }
+        assertFailsWith<IllegalStateException>("IME preedit") { root.dispatchPreedit(composing) }
         assertTrue(root.state.preedit.isEmpty, "a rejected preedit changed no state")
 
         assertFailsWith<IllegalStateException>("keyboard") {
-            context(KeyModifiers()) { component.keyDown(Key.DOWN, 0) }
+            context(KeyModifiers()) { root.dispatchKeyDown(Key.DOWN, 0, KeyModifiers()) }
         }
-        assertEquals(before, root.state.focused, "a rejected key changed no focus")
+        assertNull(root.state.focused, "a rejected key changed no focus")
 
         assertFailsWith<IllegalStateException>("pointer") {
-            context(KeyModifiers(), Position(1.px, 1.px)) { component.mouseDown(MouseButton.LEFT) }
+            root.dispatchPointer(PointerEvent.Down(PointerId(1), PointerKind.MOUSE, Position(1.px, 1.px), PointerButton.PRIMARY, setOf(PointerButton.PRIMARY), true))
         }
-        assertEquals(before, root.state.focused, "a rejected press changed no focus")
+        assertNull(root.state.focused, "a rejected press changed no focus")
     }
 }

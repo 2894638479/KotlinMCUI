@@ -29,7 +29,7 @@ open class DslText(
         val arr = IntArray(it.size) { i -> it[i].code }
         String(arr,0,arr.size)
     }
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         val font = backend.getFont(fontName)
         lines().forEach { it.renderChars(font,it.alignedChars(font)) }

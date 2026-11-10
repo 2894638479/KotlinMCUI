@@ -11,6 +11,7 @@ import io.github.u2894638479.kotlinmcui.backend.DslRootRenderer
 import io.github.u2894638479.kotlinmcui.backend.fillRect
 import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.component.isHighlighted
+import io.github.u2894638479.kotlinmcui.component.isHovered
 import io.github.u2894638479.kotlinmcui.context.DslContext
 import io.github.u2894638479.kotlinmcui.context.mixed
 import io.github.u2894638479.kotlinmcui.context.scaled
@@ -18,7 +19,6 @@ import io.github.u2894638479.kotlinmcui.context.unscaled
 import io.github.u2894638479.kotlinmcui.dsl.local
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.image.ImageHolder
 import io.github.u2894638479.kotlinmcui.image.ImageStrategy
 import io.github.u2894638479.kotlinmcui.math.Color
@@ -42,7 +42,7 @@ import java.nio.file.Path
 
 context(ctx: DslContext)
 fun DslChild.mask(color: Color) = change { object: DslComponent by it {
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         it.render()
         backend.fillRect(instance.rect,color)
@@ -51,7 +51,7 @@ fun DslChild.mask(color: Color) = change { object: DslComponent by it {
 
 context(ctx: DslContext)
 fun DslChild.background(color: Color? = null) = change { val c = color ?: Color.WHITE.mixed; object: DslComponent by it {
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         backend.fillRect(instance.rect,c)
         it.render()
@@ -64,7 +64,7 @@ fun DslChild.backgroundImage(
     color: Color? = null,
     strategy: ImageStrategy = ImageStrategy.clip,
 ) = change { val c = color ?: Color.WHITE.mixed; object: DslComponent by it {
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         strategy.render(instance.rect,image,c)
         it.render()
@@ -85,7 +85,7 @@ fun DslChild.highlightBox(widthIn: Measure = 0.px, widthOut: Measure = 1.scaled,
 
     override val modifier get() = it.modifier.padding(widthOut)
 
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         if(instance.isHighlighted) renderOutline(instance.rect, widthIn, widthOut, c)
         it.render()
@@ -96,7 +96,7 @@ context(ctx: DslContext)
 fun DslChild.outline(widthIn: Measure = 0.px, widthOut: Measure = 1.scaled, color: Color? = null) = change { val c = color ?: Color.WHITE.mixed; object : DslComponent by it {
     override val modifier get() = it.modifier.padding(widthOut)
 
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         renderOutline(instance.rect, widthIn, widthOut, c)
         it.render()
@@ -105,10 +105,11 @@ fun DslChild.outline(widthIn: Measure = 0.px, widthOut: Measure = 1.scaled, colo
 
 context(ctx: DslContext)
 fun DslChild.hoverMask(highlightColor: Color = Color(255, 255, 255, 80)) = change { object: DslComponent by it {
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    override val highlightable get() = true
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         it.render()
-        if(mouse in instance.rect) {
+        if(instance.isHovered) {
             backend.fillRect(instance.rect,highlightColor)
         }
     }
@@ -153,7 +154,7 @@ fun DslChild.animateWidth(duration: Duration = 0.5.seconds, interpolator: Interp
 context(ctx: DslContext)
 fun DslChild.containerBackground(padding: Measure = 3.scaled)
 = change { object : DslComponent by it {
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         backend.renderContainer(rect.expand(padding))
         it.render()
@@ -165,7 +166,7 @@ fun DslChild.containerBackground(padding: Measure = 3.scaled)
 context(ctx: DslContext)
 fun DslChild.slotBackground(padding: Measure = 1.scaled)
 = change { object: DslComponent by it {
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         backend.renderSlot(rect.expand(padding))
         it.render()
@@ -177,7 +178,7 @@ fun DslChild.slotBackground(padding: Measure = 1.scaled)
 context(ctx: DslContext)
 fun DslChild.renderScissor() = change {
     object : DslComponent by it {
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> render() = backend.withScissor(instance.rect) {
             it.render()
         }
@@ -187,7 +188,7 @@ fun DslChild.renderScissor() = change {
 context(ctx: DslContext)
 fun DslChild.tooltipBackground(padding: Measure = 3.px) = change {
     object : DslComponent by it {
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> render() {
             backend.renderTooltip(instance.rect.expand(padding))
             it.render()
@@ -207,36 +208,15 @@ fun DslChild.reverseChildren() = change {
 context(ctx: DslContext)
 private fun DslChild.transform(getTransform:DslComponent.(DslComponent) -> Transform) = change {
     object : DslComponent by it {
-        override val transform by lazy { it.transform * getTransform(it) }
+        override val transform by lazy { getTransform(it) * it.transform }
 
-        // Every entry point that carries a mouse position must convert it into the
-        // subtree's own coordinate space, otherwise hit testing and rendering would
-        // disagree about where the component is.
-        context(eventModifier: KeyModifiers, mouse: Position)
-        override fun mouseDown(mouseButton: MouseButton) = context(getTransform(it).invert() * mouse) { it.mouseDown(mouseButton) }
-        context(mouse: Position)
-        override fun mouseMove() = context(getTransform(it).invert() * mouse) { it.mouseMove() }
-        context(eventModifier: KeyModifiers, mouse: Position)
-        override fun mouseUp(mouseButton: MouseButton) = context(getTransform(it).invert() * mouse) { it.mouseUp(mouseButton) }
-        context(eventModifier: KeyModifiers, mouse: Position)
-        override fun mouseUpTo(target: DslId, mouseButton: MouseButton): Boolean? {
-            // A matching instance is this wrapper's own logical component: letting its mouseUp do the
-            // inversion keeps the transform applied exactly once.
-            if(instance.identity == target) return instance.mouseUp(mouseButton)
-            return context(getTransform(it).invert() * mouse) { it.mouseUpTo(target, mouseButton) }
-        }
-        context(mouse: Position)
-        override fun mouseScrollVertical(amount: Double) = context(getTransform(it).invert() * mouse) { it.mouseScrollVertical(amount) }
-        context(mouse: Position)
-        override fun mouseScrollHorizontal(amount: Double) = context(getTransform(it).invert() * mouse) { it.mouseScrollHorizontal(amount) }
-        context(mouse: Position)
-        override fun dropFiles(files: Array<Path>) = context(getTransform(it).invert() * mouse) { it.dropFiles(files) }
-        override fun <T> testHit(mouse: Position, get: (DslComponent) -> T?) = it.testHit(getTransform(it).invert() * mouse,get)
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        override fun visitInput(visitor: io.github.u2894638479.kotlinmcui.component.InputTraversal) =
+            visitor.withTransform(getTransform(it)) { it.visitInput(visitor) }
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> render() {
             val t = getTransform(it)
             backend.withTransform(t) {
-                context(t.invert() * mouse) { it.render() }
+                it.render()
             }
         }
     }

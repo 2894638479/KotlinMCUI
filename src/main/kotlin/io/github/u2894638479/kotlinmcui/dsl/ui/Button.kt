@@ -22,7 +22,7 @@ context(ctx: DslContext)
 fun DslChild.buttonBackground(padding: Measure = 2.scaled) = change {
     val color = Color.WHITE.mixed
     object:DslComponent by it {
-        context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+        context(backend: DslRootRenderer<RP>, renderParam: RP)
         override fun <RP> render() {
             backend.renderButton(instance.rect.expand(padding), instance.isHighlighted,instance.highlightable,color)
             it.render()

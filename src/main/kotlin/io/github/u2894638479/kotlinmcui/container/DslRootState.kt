@@ -19,14 +19,15 @@ import io.github.u2894638479.kotlinmcui.input.PreeditInfo
  */
 internal class DslRootState(
     private val onFocusChanged: (DslId?, FocusSource) -> Unit,
-    private val onHoverChanged: (DslId?) -> Unit,
+    private val onHoverChanged: (io.github.u2894638479.kotlinmcui.input.PointerId, DslId?) -> Unit,
     private val onNarrate: (String) -> Unit
 ) {
     var focused: DslId? = null
         private set
 
-    var hovered: DslId? = null
-        private set
+    private val hovers = LinkedHashMap<io.github.u2894638479.kotlinmcui.input.PointerId, DslId>()
+    fun hovered(id: io.github.u2894638479.kotlinmcui.input.PointerId): DslId? = hovers[id]
+    fun isHovered(id: DslId): Boolean = id in hovers.values
 
     var preedit = PreeditInfo.empty
         private set
@@ -59,15 +60,10 @@ internal class DslRootState(
         onFocusChanged(newFocus, source)
     }
 
-    /**
-     * Record [value] as the hovered identity.
-     *
-     * The notification is unconditional, matching the render pass, which rewrites
-     * the hover every frame rather than only when the identity changes.
-     */
-    fun setHovered(value: DslId?) {
-        hovered = value
-        onHoverChanged(value)
+    fun setHovered(id: io.github.u2894638479.kotlinmcui.input.PointerId, value: DslId?) {
+        if (hovers[id] == value) return
+        if (value == null) hovers.remove(id) else hovers[id] = value
+        onHoverChanged(id, value)
     }
 
     /** Record the IME preedit state. Unlike focus and hover, this carries no notification. */

@@ -3,15 +3,13 @@ package io.github.u2894638479.kotlinmcui.component
 import io.github.u2894638479.kotlinmcui.backend.DslRootRenderer
 import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.math.Position
 import java.nio.file.Path
 
 /**
  * Input event handling contract for a DSL component.
  *
- * Events propagate **parent-to-child**: each component dispatches to its
- * children in order until one consumes the event (returns `true`).
+ * Root routes input through the materialized input tree; callbacks handle only this node.
  *
  * Contrast with [DslComponentGlobalEvent] which is dispatched from the root
  * and may target specific components.
@@ -20,7 +18,7 @@ import java.nio.file.Path
  */
 interface DslComponentEvent {
     /** Render this component. */
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     fun <RP> render() {}
 
     /** A key was pressed. */
@@ -31,27 +29,10 @@ interface DslComponentEvent {
     context(eventModifier: KeyModifiers)
     fun keyUp(key: Key, scanCode: Int) = false
 
-    /** A mouse button was pressed. */
-    context(eventModifier: KeyModifiers, mouse: Position)
-    fun mouseDown(mouseButton: MouseButton) = false
+    fun onPointer(event: io.github.u2894638479.kotlinmcui.input.PointerEvent): io.github.u2894638479.kotlinmcui.input.PointerResult =
+        io.github.u2894638479.kotlinmcui.input.PointerResult.IGNORED
 
-    /** A mouse button was released. */
-    context(eventModifier: KeyModifiers, mouse: Position)
-    fun mouseUp(mouseButton: MouseButton) = false
-
-    /**
-     * End a captured interaction for [mouseButton] without an activation, value update or sound.
-     *
-     * Called when the root cancels a capture: the platform reported focus loss, the owning screen is
-     * closing or being unmounted, a new press of the same button replaces the old one, or the owner
-     * disappeared from the rebuilt tree. Override it to clear drag/selection state; it must be
-     * idempotent and must not assume frame-local properties still exist.
-     */
-    fun pointerCancel(mouseButton: MouseButton) {}
-
-    /** The mouse moved. */
-    context(mouse: Position)
-    fun mouseMove() {}
+    fun preedit(info: io.github.u2894638479.kotlinmcui.input.PreeditInfo) {}
 
     /**
      * The mouse wheel was scrolled vertically.

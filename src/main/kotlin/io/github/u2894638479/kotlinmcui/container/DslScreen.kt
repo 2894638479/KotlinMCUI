@@ -41,6 +41,8 @@ class DslScreen private constructor(
 
     private val closeLock = Any()
     @Volatile private var closed = false
+    private var cleanupStarted = false
+    private val closeFinished = java.util.concurrent.CompletableFuture<Unit>()
 
     /**
      * Whether this screen has left the open state.
@@ -67,19 +69,36 @@ class DslScreen private constructor(
     fun close() = close(notifyBackend = true)
 
     /** Terminal close from the owning root: release state without a per-screen navigation callback. */
-    internal fun closeFromRoot() = close(notifyBackend = false)
+    internal fun closeFromRoot() {
+        synchronized(closeLock) { closed = true }
+        finishClaimedClose(notifyBackend = false)
+    }
 
     private fun close(notifyBackend: Boolean) {
-        synchronized(closeLock) {
-            if(closed) return
-            closed = true
+        val claimed = synchronized(closeLock) {
+            if (closed) false else { closed = true; true }
         }
+        if (claimed) dataStore.root.onSessionThread {
+            dataStore.root.afterRouting { finishClaimedClose(notifyBackend) }
+        } else if (!dataStore.root.rootUtils.isOnSessionThread) {
+            try { closeFinished.get() } catch (failure: java.util.concurrent.ExecutionException) { throw failure.cause ?: failure }
+        }
+    }
+
+    private fun finishClaimedClose(notifyBackend: Boolean) {
+        synchronized(closeLock) { if (cleanupStarted) return; cleanupStarted = true }
+        try { finishClose(notifyBackend); closeFinished.complete(Unit) }
+        catch (failure: Throwable) { closeFinished.completeExceptionally(failure); throw failure }
+    }
+
+    private fun finishClose(notifyBackend: Boolean) {
         val failures = CleanupFailures()
         try {
             // Before dispose: a captured control still has its interaction state to clear.
-            failures.run { dataStore.root.cancelPointers(this) }
+            failures.run { dataStore.root.detachScreen(this) }
             children = DslChild.Group()
             overlays = DslChild.Group()
+            dataStore.root.invalidateInputPaths()
             failures.run { dataStore.dispose() }
             if(notifyBackend) failures.run { dataStore.onClose() }
         } finally {
@@ -103,8 +122,12 @@ class DslScreen private constructor(
      * previous complete tree. A first failed build leaves the tree empty. Components are rebuilt every
      * frame, so restoring the old groups is enough: the failed candidate never mutated them.
      */
-    override fun build() {
+    override fun build() = dataStore.root.buildBoundary { buildCandidate() }
+
+    private fun buildCandidate() {
         checkOpen("building")
+        val previousInput = dataStore.root.snapshotInput()
+        dataStore.root.invalidateInputPaths()
         val previousChildren = children
         val previousOverlays = overlays
         children = DslChild.Group()
@@ -123,12 +146,16 @@ class DslScreen private constructor(
             // A page may close its screen (or its root) from inside the DSL. That is terminal: the
             // candidates built after that point must not become the visible tree of a dead owner.
             checkOpen("finishing a build")
+            dataStore.root.inputTree().validate()
         } catch(failure: Throwable) {
-            val open = !closed
-            children = if(open) previousChildren else DslChild.Group()
-            overlays = if(open) previousOverlays else DslChild.Group()
+            children = previousChildren
+            overlays = previousOverlays
+            dataStore.root.invalidateInputPaths()
             throw failure
         }
+        dataStore.root.invalidateInputPaths()
+        // The candidate is committed; notification failures cannot restore an ended interaction.
+        dataStore.root.reconcilePointers(previousInput)
     }
 
     /**
@@ -197,7 +224,7 @@ class DslScreen private constructor(
         children = DslChild.Group().apply { collectAll(tooltips + children) }
     }
 
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     override fun <RP> render() {
         checkOpen("rendering")
         dataStore.frame { buildFinish ->
@@ -205,7 +232,7 @@ class DslScreen private constructor(
             buildFinish()
             // The successful build replaced this screen's tree; end gestures whose owner is gone
             // while the screen's properties still exist, before rendering the new tree.
-            dataStore.root.reconcilePointers(this)
+
             delegate.render()
         }
     }
@@ -231,7 +258,7 @@ class DslScreen private constructor(
                 TextFlatten(Modifier.padding(3.scaled)) { state.preedit.toString().emit(color = Color.BLACK) }
             }.background(Color.WHITE).outline(color = Color.GREEN).change {
                 object : DslComponent by it {
-                    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+                    context(backend: DslRootRenderer<RP>, renderParam: RP)
                     override fun <RP> render() {
                         it.render()
                         this@DslScreen.dataStore.root.input.setPreeditArea(instance.rect)
@@ -242,25 +269,23 @@ class DslScreen private constructor(
     }
 
     /**
-     * Render a tooltip near the hovered or focused component. If a component
-     * is focused but not hovered, the tooltip anchors to the component's rect.
-     * Otherwise it anchors to the mouse position.
-     *
-     * The focus is the one of the tree this screen is mounted on; a screen that was never mounted has
-     * no root state, so it can only anchor to the pointer.
+     * Render the selected pointer branch's tooltip on its owning screen. Focus supplies a tooltip
+     * only when no hover anchor exists, so an opaque branch cannot expose background focus hints.
      */
     context(ctx: DslContext)
     private fun Tooltip() {
-        val hovered = testHit(this@DslScreen.dataStore.root.input.mouse) { it.tooltip }
-        val focusedId = dataStore.rootState?.focused
-        val focused = if (focusedId == null) null else testHit { it.takeIf { it.identity == focusedId } }
-        val func = hovered ?: focused?.tooltip ?: return
-        val focusedRect = if (focusedId != null && hovered == null) run {
-            focused?.rect?.transformedMaxBound(focused.relativeTransform(this) ?: return@run null)
-        } else null
-        val outline: Rect = rect
-        val align = focusedRect?.let { OverlayAlign.AutoToRect(it, outline) }
-            ?: OverlayAlign.AutoToPoint(this@DslScreen.dataStore.root.input.mouse, outline)
+        val root = dataStore.root
+        val tree = root.inputTree()
+        val pointing = root.pointerRouter.tooltipAnchor(tree)
+        val hovered = pointing?.first?.path()?.firstOrNull { it.component.tooltip != null }?.component
+        val focused = if (pointing == null) dataStore.rootState?.focused?.let { tree[it]?.component } else null
+        val target = hovered ?: focused ?: return
+        if (target.dataStore?.dslScreen !== this) return
+        val func = target.tooltip ?: return
+        val align = if (hovered != null) OverlayAlign.AutoToPoint(pointing.second, rect) else {
+            val transform = target.relativeTransform(this) ?: return
+            OverlayAlign.AutoToRect(target.rect.transformedMaxBound(transform), rect)
+        }
         Overlay(Modifier, align) { func() }
     }
 }

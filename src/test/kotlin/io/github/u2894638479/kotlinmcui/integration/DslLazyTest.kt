@@ -82,7 +82,7 @@ class DslLazyTest {
         val screen = buildScreen {
             LazyColumn(Modifier.size(200.px, 200.px)) {
                 for (i in 1..10) {
-                    LazyColumn(Modifier.size(200.px, 60.px)) {
+                    LazyColumn(Modifier.size(200.px, 60.px), id = i) {
                         for (j in 1..5) Spacer(Modifier.size(200.px, 30.px), id = "$i-$j")
                     }
                 }

@@ -7,7 +7,7 @@ import io.github.u2894638479.kotlinmcui.dsl.*
 import io.github.u2894638479.kotlinmcui.dsl.decorator.clickable
 import io.github.u2894638479.kotlinmcui.dsl.decorator.scissor
 import io.github.u2894638479.kotlinmcui.dsl.ui.*
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
@@ -47,7 +47,7 @@ class DslEventTest {
         val modifiers = KeyModifiers()
 
         context(modifiers, pos) {
-            val consumed = button.mouseDown(MouseButton.LEFT)
+            val consumed = button.pointerDown(PointerButton.PRIMARY)
             assertTrue(consumed, "clickable button should consume mouseDown event")
         }
     }
@@ -64,7 +64,7 @@ class DslEventTest {
         val outside = Position(9999.px, 9999.px)
         val modifiers = KeyModifiers()
         context(modifiers, outside) {
-            button.mouseDown(MouseButton.LEFT)
+            button.pointerDown(PointerButton.PRIMARY)
         }
         assertFalse(clicked, "click outside button should not trigger handler")
     }
@@ -144,65 +144,56 @@ class DslEventTest {
         val pos = Position(button.rect.left + 1.px, button.rect.top + 1.px)
 
         context(KeyModifiers(), pos) {
-            assertFalse(button.mouseDown(MouseButton.RIGHT), "right click should not be consumed")
+            assertFalse(button.pointerDown(PointerButton.SECONDARY), "right click should not be consumed")
         }
         assertFalse(clicked, "right click must not run the click handler")
 
         context(KeyModifiers(), pos) {
-            assertTrue(button.mouseDown(MouseButton.LEFT))
+            assertTrue(button.pointerDown(PointerButton.PRIMARY))
         }
         assertTrue(clicked, "left click should run the click handler")
     }
 
     @Test
-    fun `scissor gates the press but not the moves or the release`() {
-        // The child answers `true` to everything, so only the decorator's own rect check
-        // can stop these events: a child that declined them by default would hide a
-        // scissor that never gated the event at all. Moves and the release must get
-        // through even with the pointer outside the clip: a drag that leaves the clipped
-        // area has to keep working, and above all it has to be able to end.
-        var down = false
-        var up = false
-        var moved = false
+    fun `scissor gates admission while a capture receives outside moves and final position`() {
+        var downs = 0
+        var ups = 0
+        var moves = 0
         var dropped = false
         val screen = buildScreen {
             Box(Modifier.size(50.px, 50.px)) {
-                Spacer(Modifier.size(20.px, 20.px), id = "inside").change {
-                    object : DslComponent by it {
-                        context(eventModifier: KeyModifiers, mouse: Position)
-                        override fun mouseDown(mouseButton: MouseButton): Boolean { down = true; return true }
-                        context(eventModifier: KeyModifiers, mouse: Position)
-                        override fun mouseUp(mouseButton: MouseButton): Boolean { up = true; return true }
-                        context(mouse: Position)
-                        override fun mouseMove() { moved = true }
+                Spacer(Modifier.size(20.px, 20.px), id = "inside").change { inner ->
+                    object : DslComponent by inner {
+                        override fun onPointer(event: PointerEvent): PointerResult = when (event) {
+                            is PointerEvent.Down -> { downs++; PointerResult.CAPTURE }
+                            is PointerEvent.Up -> { ups++; PointerResult.HANDLED }
+                            is PointerEvent.Move -> { moves++; PointerResult.HANDLED }
+                            else -> PointerResult.IGNORED
+                        }
                         context(mouse: Position)
                         override fun dropFiles(files: Array<Path>): Boolean { dropped = true; return true }
                     }
                 }
             }.scissor()
         }
-        val box = screen.children[0]
+        val root = TestRoot.root
+        root.cancelSample()
+        val handle = root.children.collect(screen)
+        val inside = screen.children[0].children[0].rect.run { Position((left + right) / 2, (top + bottom) / 2) }
         val outside = Position(9999.px, 9999.px)
-
-        context(KeyModifiers(), outside) {
-            assertFalse(box.mouseDown(MouseButton.LEFT), "mouseDown outside a scissor must not pass through")
-            assertTrue(box.mouseUp(MouseButton.LEFT), "the release must reach the child even outside the clip")
-            assertFalse(box.dropFiles(emptyArray()), "dropFiles outside a scissor must not pass through")
-        }
-        context(outside) { box.mouseMove() }
-        assertFalse(down, "the child must not see a mouseDown outside the clip rect")
-        assertTrue(up, "the child must see the release: a drag that started inside has to end")
-        assertTrue(moved, "the child must see moves outside the clip rect")
-        assertFalse(dropped, "the child must not see a file drop outside the clip rect")
-
-        val inside = Position(box.rect.left + 1.px, box.rect.top + 1.px)
-        context(KeyModifiers(), inside) {
-            assertTrue(box.mouseDown(MouseButton.LEFT))
-            assertTrue(box.mouseUp(MouseButton.LEFT))
-        }
-        context(inside) { box.mouseMove() }
-        assertTrue(down, "events inside the clip rect must reach the child")
-        assertTrue(up)
-        assertTrue(moved)
+        try {
+            assertFalse(root.press(outside))
+            assertFalse(root.release(outside))
+            assertFalse(root.dispatchDropFiles(outside, emptyArray()))
+            assertEquals(0, downs)
+            assertEquals(0, ups)
+            assertFalse(dropped)
+            assertTrue(root.press(inside))
+            root.move(outside)
+            assertTrue(root.release(outside))
+            assertEquals(1, downs)
+            assertEquals(1, moves)
+            assertEquals(1, ups)
+        } finally { root.cancelSample(); root.children.remove(handle) }
     }
 }

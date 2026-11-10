@@ -22,7 +22,7 @@ fun TestIdPage() = Row {
         // The page belongs to whichever tree it is mounted on; a page that is not mounted has no
         // root state and shows nothing. (Rendering always mounts first.)
         TextAutoFold { "focused id: ${ctx.dataStore.rootState?.focused}".emit(color = Color(50, 250, 20)) }
-        TextAutoFold { "hovered id: ${ctx.dataStore.rootState?.hovered}".emit(color = Color(200, 30, 30)) }
+        TextAutoFold { "hovered id: ${ctx.dataStore.root.pointerRouter.pointingId}".emit(color = Color(200, 30, 30)) }
     }
 
     Column(Modifier.weight(2.0)) {

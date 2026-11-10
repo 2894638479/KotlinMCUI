@@ -17,7 +17,7 @@ import org.junit.jupiter.api.Test
 class DslRootStateNarrationTest {
     private fun state(announced: MutableList<String>) = DslRootState(
         onFocusChanged = { _, _ -> },
-        onHoverChanged = {},
+        onHoverChanged = { _, _ -> },
         onNarrate = { announced += it }
     )
 

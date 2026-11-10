@@ -10,7 +10,7 @@ import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
-import io.github.u2894638479.kotlinmcui.input.MouseButton
+import io.github.u2894638479.kotlinmcui.input.*
 import io.github.u2894638479.kotlinmcui.input.PreeditInfo
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.rect.MutRect
@@ -55,8 +55,8 @@ internal object TestRoot {
 
     val focused: DslId? get() = state.focused
     var hovered: DslId?
-        get() = state.hovered
-        set(value) { state.setHovered(value) }
+        get() = state.hovered(samplePointer)
+        set(value) { state.setHovered(samplePointer, value) }
     var preedit: PreeditInfo
         get() = state.preedit
         set(value) { state.setPreedit(value) }
@@ -67,14 +67,14 @@ internal object TestRoot {
 
     fun setFocus(newFocus: DslId?, source: FocusSource = FocusSource.CODE) = state.setFocus(newFocus, source)
 
-    fun globalPreedit(info: PreeditInfo) = root.component.globalPreedit(info)
+    fun globalPreedit(info: PreeditInfo) = root.dispatchPreedit(info)
 
     context(eventModifier: KeyModifiers, mouse: Position)
-    fun mouseDown(mouseButton: MouseButton) = root.component.mouseDown(mouseButton)
+    fun pointerDown(mouseButton: PointerButton) = root.press(mouse, mouseButton, eventModifier)
 
     context(eventModifier: KeyModifiers)
-    fun keyDown(key: Key, scanCode: Int) = root.component.keyDown(key, scanCode)
+    fun keyDown(key: Key, scanCode: Int) = root.dispatchKeyDown(key, scanCode, eventModifier)
 
-    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    context(backend: DslRootRenderer<RP>, renderParam: RP)
     fun <RP> render() = root.component.render<RP>()
 }
