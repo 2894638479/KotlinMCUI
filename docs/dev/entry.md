@@ -5,6 +5,7 @@ parent: Dev
 ---
 
 # 入口
+启动编排和反射预览位于 `backend.DslRuntime` 与 `backend.DslPreview`。入口声明、发现和浏览页位于 `entry`。启动发布、特定输出的 Root、入口浏览屏由宿主按各自的生命周期组装。
 核心库需要一种方式发现"谁想往 GUI 列表里加一个界面""谁想常驻一层 Overlay""谁想在平台就绪后开一个窗口"，而它自己又必须能在客户端、服务端、以及没有游戏的环境里加载。入口机制就是回答这个问题的。
 
 ## 一个入口接口，两个种类
@@ -59,7 +60,7 @@ com.example.WindowEntry   client,standalone
 
 - 环境必须**手写**：`client` / `server` / `standalone`，没有 `*`、没有别名；
 - 空行与 `#` 开头的行跳过；其余每行必须**恰好两列**；
-- **缺环境列、未知端名、同一类重复声明**（同文件或跨 jar）都会抛错——注册文件写错是构建错误，不该被跳过。
+- 缺环境列、未知端名或同一文件内的类名重复会抛错。跨文件对同一类声明不同环境也会抛错。跨文件完全相同的声明只保留第一条并记日志，允许主 jar 和 sources jar 的同一注册表同时出现在 classpath。
 
 ### 为什么不用 `java.util.ServiceLoader`
 理由是**时机**：我们需要在**加载类之前**按端过滤，否则"声明为 `server` 的类在客户端不会被加载"这条保证根本不成立；而 `ServiceLoader` 只交给你已经构造好的实例。其次它的文件格式由 JDK 固定（一行一个类名），放不下"环境"这第二列。
@@ -70,6 +71,8 @@ com.example.WindowEntry   client,standalone
 核心 jar 自己的注册表声明了两条示例入口（`TestEntry$TestPage` 与 `TestEntry$DebugOverlay`，环境为 `client,server,standalone`），因此它们**在生产构建里同样会被加载**。
 
 这是有意的：入口页开箱就有内容可点，后端也拿它们当参考内容做截图验收；`DebugOverlay` 是 Overlay，默认不启用。
+
+入口页 `DslEntryPage` 可打开 GUI 并修改 Overlay 配置。`showCodeEntry` 默认隐藏只有启动逻辑的条目，勾选后才显示。GUI 与 Overlay 条目一直可见。列表滚动属性在当前实现中使用进程级 `static`，两个入口浏览屏可能看到同一滚动位置。
 
 代价也要写明白：它们随核心发布，**使用方无法移除**，只会在入口页里多出两条不是自己写的记录。如果将来这变得碍事，正确做法是把示例搬到独立产物或改成仅在开发环境声明——而不是在心里记住"那两条可以忽略"。
 
@@ -90,7 +93,7 @@ DslRuntime.install { Metadata }   // 内部调用 DslEntryLoader.discover(enviro
 
 `discover` 不由后端直接调用：它由 `DslRuntime.install` 在启动时调用一次，`install` 自己保证单次。
 
-只有这两个阶段会被**调用**；GUI 与 Overlay 的内容只在用户打开列表或 Overlay 被启用时才执行。
+`initialize()` 和 `launch()` 属于启动阶段。用户从列表打开具体 GUI 时才执行其 `gui()`，已启用叠层的 `overlay()` 则在宿主根的承载屏中执行。
 
 `DslEntryLoader.entries` 返回的是登记结果的**快照**，调用方（列表页每帧遍历它）可以安全持有与遍历，不会因为重新 `discover` 而看到半截状态。
 
@@ -137,4 +140,8 @@ enabledOverlays.forEachWithId { Box { it.overlay() } }
 - 用 `forEachWithId` 让每个 Overlay 的身份由 Overlay 对象本身决定，而不是由书写位置决定——这样调整列表顺序不会让某个 Overlay 的状态串到别的 Overlay 上；
 - 每个 Overlay 各自包一层 `Box`，使它们成为互相独立的层叠容器，一个 Overlay 内部的布局不会影响另一个。
 
-这条路径是在根节点的 `DslScreen` 里执行的，而那个 Screen 只被建立、从不 `show()`——它是常驻的 Overlay 承载层，不是普通界面。
+Root 首次访问 `children` 时，如果有屏幕工厂，就调用 `create("Dsl Overlay")` 并把返回的 DSL Screen 放在普通页面之前。仅此处建立承载屏，执行 `show()` 仍属于打开普通页面的路径。这个根的下一帧读取最新的 enabled 快照。Minecraft、Web 与 Window 的生产 Root 都有屏幕工厂。
+
+## 反射预览
+
+宿主显式调用 `DslPreview.start(root)`，预览使用该 Root 的屏幕工厂和截图能力。`kotlinmcui.preview` 指定 DSL 函数引用。预览等首帧后再建屏，避免被游戏加载覆盖层顶掉；`kotlinmcui.preview.capture=true` 会在打开后等待后续帧再截图，并通过公布的进程工具报告退出状态。带额外值参数的目标须全部带默认值，反射还会验证声明类实际提供可调用的 `$default`，继承的默认值标记不足以证明可调用。[预览参数决策](adr/0001-preview-parameterised-pages)

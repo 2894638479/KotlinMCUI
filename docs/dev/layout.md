@@ -25,8 +25,8 @@ parent: Dev
 
 两者都是 signaling NaN，所以 `isNumber` 为 `false`。判据有两个层次：
 
-- `isNumber`：是否为普通数值；
-- `isAutoMin`：是否为 `AUTO_MIN`（比较位模式，是唯一能区分两种哨兵的方式）。
+- `isNumber` 检查值是否为非 NaN，包含无穷大。
+- `isAutoMin` 用原始位模式识别 `AUTO_MIN`。
 
 `isQNaN` 判断"quiet NaN"，即普通意义上的 NaN，两个哨兵都不是。
 
@@ -50,13 +50,12 @@ Measure.AUTO_MIN + Measure.AUTO   // AUTO_MIN
 `div(Measure)` 返回裸 `Double` 是刻意的——它用于求比例，而比例必然是普通数值。代价是没有守卫：`AUTO / 2.px` 得到 NaN，除以零得到无穷大。
 
 ### 哨兵会被"静默降级"
-位模式只在 `Measure` 自己的运算符里被精确保留。**任何经由裸 `Double` 运算的路径都会把 signaling NaN 变成普通 quiet NaN**，从而丢失哨兵身份。
+依赖 `AUTO_MIN` 的布局必须保留其原始位模式。取出 `raw` 再做浮点运算时，结果可能仍为 NaN，却已无法用 `isAutoMin` 认出原哨兵。
 
 已知的这类路径：
 
-- `Iterable<Measure>.sumOf` / `minOf` / `maxOf` 实现为 `selector(it).raw` 的普通数值运算；
-- `MeasureArray` 的聚合操作；
-- `Rect` 上的乘法（`0 * 无穷大` 之类）。
+- 普通集合的 Measure `sumOf`、`minOf`、`maxOf` 扩展会取 `selector(it).raw` 参与聚合。
+- `MeasureArray.sum()`、`average()` 使用底层 `DoubleArray` 聚合。
 
 后果是 `isAutoMin` 变假、`isNumber` 仍然为假，于是该值会被当成 `AUTO` 处理而不是 `AUTO_MIN`。凡是需要区分两种自动尺寸的地方都必须避免让值经过这些路径。
 
@@ -83,7 +82,7 @@ Measure.AUTO == Double.NaN.px      // true
 `Measure` 自带序列化器，序列化的是**位模式**而非数值，因此哨兵能完整往返。
 
 ## `Modifier`
-`Modifier` 是一个只有默认实现的接口，伴生对象就是"全默认"的那一份。所有修改函数都返回 `object : Modifier by this { override val ... }`——**每个被覆写的属性产出一个包装对象**。
+`Modifier` 的伴生对象提供默认值。每次调用修改函数产生一个委托包装。`size`、`minSize` 分别在同一个包装中声明两轴尺寸，`padding` 在一个包装中声明四边内边距。
 
 这是典型的不可变链：组合简单、没有别名问题、互不相关的属性与顺序无关。代价是每次修改都分配一个对象，且链的长度与修改次数成正比。
 
@@ -99,11 +98,11 @@ contentMinWidth  = width.ifNan { minWidth }
 contentMinHeight = height.ifNan { minHeight }
 ```
 
-即"声明了宽度就用宽度，否则回退到最小宽度"。这正是 `Measure.minSize` 能被子组件撑大的机制：子组件所需尺寸进入 `minSize`，而 `size` 保持自动。
+声明宽度是数值时就取该值，否则回退到设置的最小宽度。容器还可以根据子节点计算自己的 `contentMinWidth`。例如 `Row` 比较子项外层最小宽度之和与自身的最小宽度，再由水平适配器通过 `minSize` 报给父容器。
 
-**没有最大尺寸选项**，这是明确的设计决定：最大尺寸使用频率低，且会与"父容器分配空间"的语义产生大量冲突。
+当前 `Modifier` 提供声明尺寸和最小尺寸，实际分配由父容器的对齐策略决定。
 
-`padding` 在测量中的处理方式值得注意：`Alignable` 适配器把内边距**并入外层坐标**，`minSize` 上报的是"内容最小尺寸 + 内边距"，而声明尺寸上报的是"声明尺寸 + 内边距"。也就是说布局层看到的一切都是含内边距的尺寸，内容区由适配器在读写 `rect` 时自行几何偏移。
+`DslComponentAlign` 的两轴适配器读取最外层组件。它向 `Aligner` 报告声明尺寸与最小尺寸，两者都加入本轴内边距。策略写回的是外区间，适配器把低边加上起侧内边距、高边减去末侧内边距，结果存入组件的内容矩形 `rect`。反向读取外区间时，从 `rect` 扣回这些偏移。
 
 ## `Bound` 与 `Rect`
 `Bound` 是**一维区间**（`low` / `high`）及其派生操作：`size`、`center`、`isEmpty`、`contains`、`expand`、`alignIn` / `alignOut`，以及按 `Align` 从位置与尺寸构造区间的工厂。
@@ -150,17 +149,15 @@ autoSize(default) = if (size.isAutoMin) minSize.ifNan { 0.px }
 | --- | --- |
 | `equalSpacing` | 所有元素按自身尺寸排开，剩余空间**均分到每个元素之间**（含两端各半份） |
 | `close(align)` | 所有元素紧贴排列，整体按 `align` 靠 `LOW` / 居中 / 靠 `HIGH`；忽略权重 |
-| `simplePlace` | 每个元素**独立**占据整个区间，在自己的区间内按 `align` 摆放到声明尺寸或填满 |
+| `simplePlace` | 每个元素各自使用同一父区间定位。按 `align` 摆放声明尺寸，`AUTO_MIN` 使用最小尺寸，`AUTO` 默认使用父区间长度 |
 | `weighted` | 声明了尺寸的元素占固定量，剩余空间按权重分给自动尺寸元素 |
 | `weightedStrictByMin` | 迭代分配：按权重分剩余空间，低于自身最小尺寸的元素被钉在最小尺寸上，然后**重新分配**，直到没有元素被钉住 |
 | `weightedExtend` | 每个元素至少拿到自身尺寸，剩余部分按权重分配给自动尺寸元素 |
 | `equalWeightedExtend` | 与上一项类似，但剩余空间在自动尺寸元素间**等分**，不考虑权重 |
 
-`weightedStrictByMin` 是 `Row` / `Column` 的默认策略，也是唯一一个需要迭代的策略——它解决的是"按权重分配后某些元素反而小于自身最小尺寸"的问题。迭代终止条件是没有元素再被钉住，或者剩余空间已经不足（此时全部自动元素退化为自身最小尺寸）。
+`weightedStrictByMin` 是 `Row` 和 `Column` 主轴的默认策略。它先确定数值尺寸和 `AUTO_MIN`，然后迭代分配仍为自动的元素。某项的份额低于最小尺寸时，先按最小尺寸固定该项，再分配其余空间。空间耗尽时，尚未分配的自动项也取各自的最小尺寸。
 
-> 后四个策略在主代码中都没有调用点，只被测试引用。它们对"分配不到空间"的处理是统一的：**自动尺寸元素回退到自身最小尺寸，而不是拿到零或负数**。因此当权重总和为 0、或固定尺寸元素已经用满整个区间时，结果仍然是有限且不低于下限的。
->
-> 注意 `weighted` 与 `weightedStrictByMin` 的分工：前者只做一次线性分配，不保证每个元素达到最小尺寸；后者通过迭代保证这一点。需要"不小于最小尺寸"时应选后者。
+`weighted` 只有在剩余空间和总权重都大于零时才按比例分配，否则取各项的 `autoSizeMin`。当空间为正、某一项的比例份额小于其最小尺寸时，两种策略的差别就能看出来。比如两个等权自动子项共享 100 px、第一项至少需要 70 px、第二项至少需要 10 px，`weighted` 会分为 50 和 50，`weightedStrictByMin` 会分为 70 和 30。
 
 ### 谁用哪个策略
 | 容器 | 水平 | 垂直 |
@@ -168,23 +165,23 @@ autoSize(default) = if (size.isAutoMin) minSize.ifNan { 0.px }
 | `Box` | `simplePlace` | `simplePlace` |
 | `Row` | `weightedStrictByMin` | `simplePlace` |
 | `Column` | `simplePlace` | `weightedStrictByMin` |
-| `LateBox` | 不参与 | `simplePlace`（硬编码） |
+| `LateBox` | 自身的水平布局先跳过 | 第一次纵向布局时，以当时的矩形构建子项并用 `simplePlace` 先水平再垂直布置 |
 | 文本、可滚动容器 | 视需要 | 视需要 |
 
 `Box` 用 `simplePlace` 是"层叠"的正确语义：每个子元素都能独立使用整个区间。
 
-`Row` 的纵向、`Column` 的横向也用 `simplePlace`，即子元素在这两个方向上各自填满或按对齐摆放——这也是"父容器总会被子组件填满"这一默认行为（正式文档里的）来源。
+`Row` 的纵向、`Column` 的横向也用 `simplePlace`。例如 `Row` 的子项高度为 `AUTO` 时，垂直方向默认占用父内容区间。固定高度或 `AUTO_MIN` 的子项按自身适配尺寸对齐。
 
 ## `Alignment`
 `Align` 是轴无关的三值枚举：`LOW` / `MID` / `HIGH`。`Alignment` 把水平与垂直两个 `Align` 打包进一个 `Int`（低位字节水平、高位字节垂直），并提供 `left()` / `top()` / `right()` / `bottom()` / `middle()` 等链式写法。默认是水平与垂直都居中。
 
-`Modifier.align { }` 接收一个返回 `Alignment` 的 lambda，其接收者类型是 `DslPreventContext`——这个上下文只用来阻止在 align 块内部再触发聚合行为。
+`Modifier.align { }` 的块以 `Alignment` 为接收者，返回新的 `Alignment`。额外的 `DslPreventContext` 是带 DSL marker 的上下文参数，用于限制块内的外层 DSL 调用。
 
 ## 布局顺序
-**全树先做横向布局，再做纵向布局。**
+`DslScreen.buildMainTree` 在普通主树上先调用 `layoutHorizontal()`，再调用 `layoutVertical()`。新产生的 Overlay 在后续批次里各自完成两轴布局。
 
 这不是实现细节而是语义保证：`TextAutoFold` 需要先知道可用宽度，才能折行、才能算出所需高度。如果纵向先做，文本的 `outerMinHeight` 就无法计算。
 
-唯一的受控例外是 `LateBox`：它把自己的子节点构建推迟到纵向布局阶段，因此它的横向布局是空实现。代价是它无法再被子节点撑大。
+`LateBox` 把子节点构建推迟到纵向布局阶段，因此不能根据这批子节点反推先前分配给自己的宽度。同一帧再次进入该实例的纵向布局会直接返回。惰性列表也有自己的按需构建时机，见[滚动](scroll.md)。
 
-每个容器的 `layoutHorizontal` 做两件事：先让 `Aligner` 把子节点摆进自己的区间，再递归调用子节点的 `layoutHorizontal`。因此布局是**自顶向下**的——父先决定分配给子多少空间，子再在自己分到的空间里安排自己的子。
+普通容器的 `DslScopeImpl.layoutHorizontal` 先收集水平适配器，让 `Aligner` 把子节点摆进父内容区间，再递归安排子节点的水平布局。纵向沿同样的父到子顺序使用垂直适配器。测量可读取子树的最小尺寸，实际位置由父容器写回。

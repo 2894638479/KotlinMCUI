@@ -5,14 +5,14 @@ parent: Dev
 ---
 
 # 容器与内建组件
-`dsl/ui` 里的组件全部由公开 DSL 拼装而成，没有额外的内部特权。它们的差异集中在三件事：**用哪个 aligner**、**上报多大的最小尺寸**、**是不是一个事件容器**。
+`dsl.ui` 用 `DslScope` 或 `DslComponent` 委托实现组件。布局容器通过内部 `DslScopeImpl` 共享构建和布局流程，`Scope` 提供可配置对齐器的公开入口。常用容器的差异在于对齐器、最小尺寸和导航顺序。交互控件及组合方式见 [控件与装饰器](widgets)。
 
 ## 布局容器
 | 组件 | 水平 aligner | 垂直 aligner | `contentMinWidth` | `contentMinHeight` |
 | --- | --- | --- | --- | --- |
 | `Box` | `simplePlace` | `simplePlace` | 子节点最大宽度与自身声明取大 | 子节点最大高度与自身声明取大 |
-| `Row` | `weightedStrictByMin` | `simplePlace` | 子节点宽度之和 | 子节点最大高度 |
-| `Column` | `simplePlace` | `weightedStrictByMin` | 子节点最大宽度 | 子节点高度之和 |
+| `Row` | `weightedStrictByMin` | `simplePlace` | 子节点宽度之和与自身声明取大 | 子节点最大高度与自身声明取大 |
+| `Column` | `simplePlace` | `weightedStrictByMin` | 子节点最大宽度与自身声明取大 | 子节点高度之和与自身声明取大 |
 
 `Box` 的测量值是"取大"而不是"求和"，因为它的子节点是层叠的，彼此不争夺空间。`Row` / `Column` 则必须在主轴方向求和——这正是"父容器会被子组件撑开"的来源。
 
@@ -25,7 +25,7 @@ parent: Dev
 ```kotlin
 Row {
     Button { }
-    Spacer(Modifier.weight(Double.MAX_VALUE))
+    Spacer(Modifier.weight(Double.MAX_VALUE)) { }
     Button { }
 }
 ```
@@ -33,7 +33,7 @@ Row {
 因为没有内容，它的最小尺寸是 0，可以让出全部空间。它没有 body 参数，`id` 是必填项——按惯例调用点写 `Spacer(...) { }`，那个空 lambda 落在 `id` 槽里充当声明位置标识。
 
 ### `ShrinkBox`
-`ShrinkBox` 是 `Box` 加两个装饰器的组合：让自身上报尺寸归零（`shrink`），并裁剪绘制（`scissor`）。
+`ShrinkBox` 把 `Box` 的内容最小尺寸通过 `shrink` 覆写为零，再用 `scissor` 包住绘制与新输入的命中。显式的修饰符尺寸仍参与父级分配。
 
 用途是"内容比容器大时不要撑大容器"。因为上报尺寸归零，父容器不会为它预留空间，实际大小完全由父容器分配；超出的部分被裁掉。注意 `shrink` 只改变**对外上报**的尺寸，`Box` 内部对子节点的测量仍然照常。
 
@@ -46,7 +46,7 @@ Row {
 2. 给子节点挂载并递归 `build()`；
 3. 用 `simplePlace` 依次做横向与纵向对齐。
 
-代价有两点：一是**打破了"先横后纵"的约定**（它是唯一例外），二是**子节点的最小尺寸无法再撑大 `LateBox` 本身**——因为尺寸已经确定，子节点只能被塞进已有空间。
+父级仍先完成横向分配。`LateBox` 在纵向阶段才启动子树的横纵两轴布局，子节点的最小尺寸无法再撑大已分配的容器。内容构建时恢复声明处的色域。
 
 它的垂直 aligner 是硬编码的，不可配置。
 
@@ -76,9 +76,9 @@ Screen 的构建分三个阶段：主树 → 循环处理 Overlay 批次（每�
 
 `AutoToPoint` 的两个轴偏好不同：水平方向优先向右、放不下则向左、仍放不下就贴右边界；垂直方向优先向上、放不下则向下、仍放不下贴下边界。
 
-`AutoToRect` 更简单：水平方向从锚点左边界开始，超出右边界就贴右边界；垂直方向从锚点下边界开始，超出下边界就翻到锚点上边界之上（翻转后不再做上边界钳制）。
+`AutoToRect` 水平从锚点左边界开始，垂直优先锚点下侧，空间不够时翻到上侧。两种自动定位都在选侧后把起点夹到 `keepin`。若浮层尺寸超过视口，起点贴低边，尺寸仍由内容确定。
 
-`DslChild.Overlay` 重载是常用封装：它以当前组件的矩形作为 `FixRect`，也就是"把这个组件的副本画到同一个位置"。
+`DslChild.Overlay` 以当前组件的矩形作为 `FixRect`，在同一布局位置构建调用者提供的浮层内容。
 
 ### `MouseTip`
 `MouseTip` 就是 `Overlay` 加 `ToPoint(鼠标位置)`：它始终贴在鼠标旁，**不跟随屏幕边界**，超出屏幕时不会自动翻转。需要自动避让时应改用 `AutoToPoint`。
@@ -89,9 +89,7 @@ Screen 每帧自动构建两层 Overlay：
 - **IME 预编辑浮层**：找到当前焦点组件，取其 `preeditArea` 经 `relativeTransform` 变换到屏幕空间，在 `AutoToRect` 定位下画一个白底绿框的浮层显示组合文本。该浮层的装饰器在渲染时把自己最终的矩形回报给后端，作为平台输入法候选窗口的位置。
 - **Tooltip**：优先取鼠标位置命中组件的 `tooltip`，否则取焦点组件的 `tooltip`。鼠标悬停时用 `AutoToPoint` 跟随鼠标；键盘焦点（鼠标不在组件上）时用 `AutoToRect` 锚在焦点组件上。
 
-组件声明了 `tooltip` 并不会自动显示——必须存在一个 `Tooltip{}` 来承载它。
-
-`selfRenderPreedit` 为真的组件会自行绘制组合文本，此时框架不再画那个浮层，而改为在派发 `globalPreedit` 时把组件的 `preeditArea` 上报给后端。两条路径最终都会设置候选窗口位置。
+普通 Screen 自动构建这里的提示层。`tooltip` 装饰器只提供内容，Screen 选择命中的提示并放进浮层。`selfRenderPreedit` 为真的组件走 Root 的编辑框候选区上报路径。组合来源和两条绘制路径见 [文本](text#输入法预编辑)。
 
 ## 叶子组件
 | 组件 | 说明 |
@@ -103,7 +101,6 @@ Screen 每帧自动构建两层 Overlay：
 
 `ColorRect` 接受 `modifier` 与 `color`，`id` 必填。仓库中的调用惯例是写 `ColorRect(modifier, color) { }`——尾随 lambda 落进 `id` 槽，充当声明位置标识（见 [身份与属性](identity)）。这是刻意借用约定而非冗余代码，但它确实容易被误读，且一旦把该调用点的 lambda 提取或内联，身份就会改变。
 
-## 已知问题
-- `LateBox` 的横向布局为空实现，与"先横后纵"的全局约定冲突；同时它的垂直 aligner 不可配置。
-- `AutoToPoint` / `AutoToRect` 的结果都会被夹回 keep-in 矩形，但两者的取舍仍不对称：`AutoToPoint` 水平先试锚点右侧、竖直先试上方，放不下才贴 keep-in 的高边；`AutoToRect` 水平放不下就直接贴高边（没有左右翻转），竖直放不下则翻到锚点上方。
-- `ShrinkBox`、`LateBox`、`MouseTip`、`DefaultBackground`、`ColorRect` 目前缺少自动化测试。
+## 测试范围
+
+`DslContainerTest` 检查 `LateBox` 同帧重复布局时只构建一次，以及 Overlay 身份继承声明位置。`OverlayAlignTest` 检查锚点靠近边界与自动翻转的位置。实际裁剪、样式像素和提示遮挡由对应后端的输出验证。

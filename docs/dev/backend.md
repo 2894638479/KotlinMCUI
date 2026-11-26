@@ -17,9 +17,9 @@ parent: Dev
 | 接口 | 职责 | 归属 |
 | --- | --- | --- |
 | `DslPlatformMetadata` | 目录、游戏版本、加载器、运行环境 | 进程级 |
-| `DslPlatformUtils` | 本地化、退出、本地图像加载与强制重载、世界判定 | 进程级 |
+| `DslPlatformUtils` | 本地化、退出、图像加载与重载、世界判定 | Screen 可注入，进程可发布默认工具 |
 | `DslRootUtils` | 剪贴板、朗读、按钮音效、打开链接、截图、会话调度器 | 每个根 |
-| `DslRootRenderer<RP>` | 缩放、提交、绘制原语、裁剪、变换、取字体 | 每个根 |
+| `DslRootRenderer<RP>` | GUI 尺度、图元、原生装饰与物品、裁剪、变换、取字体 | 每个根 |
 | `DslRootInput` | 按键/鼠标状态查询、鼠标位置、IME 候选区 | 每个根 |
 | `DslRootScreenFactory<SC>` | 创建 Screen | 每个根 |
 
@@ -27,7 +27,7 @@ parent: Dev
 
 `DslScreenHolder<SC>` **不属于**上面任何一个，它是 `create()` 的返回值，负责持有平台侧 screen 对象并实现 `show()`。
 
-抽象成员总数为三十余个：渲染接口里的绘制成员是 `renderQuad` 与 `renderTriangles` **两个**，纯色矩形、渐变矩形、贴图矩形都是 `renderQuad` 的**扩展函数**（不额外分配）。它们是扩展而不是接口成员，因此没法被覆写——后端想要平台自己的快速路径（例如原生的实心矩形填充），就在 `renderQuad` 里判断"无纹理且四角同色"，这样所有调用方一起受益。
+通用几何有两个绘制入口，`renderQuad` 和 `renderTriangles`。纯色矩形、渐变矩形和贴图矩形通过扩展函数调用 `renderQuad`。后端可在该入口为无纹理且四角同色的矩形选择快速路径。原生按钮、槽位、物品等另有专门的绘制接口。
 
 ## 启动顺序：`DslRuntime`
 进程级只有元数据与一组平台工具，分两段，框架为这两段各提供一个入口，模组与后端都不再自己拼接顺序：
@@ -49,10 +49,10 @@ DslRuntime.start { DefaultUtils }          // 先到先得，返回 false 表示
 | 契约 | 理由 |
 | --- | --- |
 | 元数据实现不得有副作用 | 它在模组初始化阶段就会被读，那时窗口、渲染器、语言数据都还不存在 |
-| 建根与建界面只能在 `start` 之后 | 平台发布之前，界面所需的渲染器、输入、调度器都还不存在；提前建根得到的不是"稍后能用的根"，而是根本不该存在的对象 |
+| 输出依赖就绪后才能构建与绘制界面 | 宿主负责提供 renderer、输入与调度器。是否取得进程工具发布权，与构造自身 Root 是两件事 |
 
 ## 根：由后端建、由后端驱动
-框架不发根。后端在 `start` 之后自己构造：
+框架通过 `backend` 包提供 SPI，Root 和 Screen 位于 `container` 包。后端自行构造根。
 
 ```kotlin
 val root = DslRoot(input, renderer, screenFactory, rootUtils)
@@ -60,9 +60,16 @@ val root = DslRoot(input, renderer, screenFactory, rootUtils)
 
 - `renderer` 可空：为空表示这个根不绘制（连字体也没有）。需要绘制的组件会在使用处响亮失败，`scale` 退回 `1.0` 只影响布局近似。
 - **根不负责渲染**。每帧后端写 `root.rect`，然后在 `context(renderer, 参数, root.input.mouse)` 里调用 `root.component.render()`。顺序是契约：渲染期会把 `rect` 复制到每个已挂载的屏。
+- 首次读取 `children` 需要屏幕工厂，并惰性构建常驻入口 Overlay。承载屏在内部加入底层 Group，普通页面通过公开 `collect` 挂载时才走其根状态写入逻辑。[入口](entry)
 - 挂载由 `root.children.collect(screen)` 完成，并且**每次 collect 都会把 `root.state` 盖到该屏的 store 上**；`remove` 不清章（隐藏不是销毁）。
 - 同一进程里有多个后端时，各建各的根，互不可见——框架里没有"进程根"这个概念。
-- **拆除门**：`root.close()`（幂等）让"继续用这个根"变成响亮失败——挂载、卸载、`component.render()`、`setFocus` 都会抛，晚到的一帧因此不会画进一个没人看的根。它**不**负责停你的定时器/执行器/录制器：顺序是**先 `close()`，再停你自己的驱动**。`root.isClosed` 报告状态。
+- **关闭边界**。`root.close()` 标记根关闭、取消会话协程并清理共享 session 属性。它阻止后续挂载、卸载、渲染、聚焦。各宿主仍负责释放各自的 Screen、事件源和帧驱动，Core 这里没有逐 Screen 关闭循环。`root.isClosed` 报告状态。
+
+| 宿主 | 启动与 Root | 一帧的数据流 |
+| --- | --- | --- |
+| Fabric 1.20.1 `a7a7fa2` | Fabric 初始化元数据，窗口构造后发布工具。后端创建自己的 Root，发布成功才接管游戏帧和输入 | GLFW 的鼠标与按键回调进入 Root，GUI 钩子按窗口尺寸驱动根，在 `Renderer.endFrame` 回放 |
+| Web `da31737` | 命令行入口初始化，`WebBackend.adoptRoot` 尝试发布工具并组装一个共享 Root | 连接输入排入串行帧线程，服务端使用 canvas backing 尺寸构建并录制。浏览器按序回放 |
+| Window `4cefc96` | 游戏由无界面后端触发入口启动，standalone 自己完成启动。`WindowSession` 创建 Root | AWT 输入和 Swing 重绘在 EDT 执行。面板逻辑尺寸驱动布局，Java2D 即时绘制 |
 
 ## 预览
 预览是工具，不是进程事实：`DslPreview.start(root)`，**显式调用**，画进你给的那个根。平台发布不会再顺带触发它。
@@ -87,12 +94,12 @@ fun renderQuad(
 
 - **坐标空间统一**：`Measure`、`Position`、`Rect`、`DslRootInput.mouse`、根节点的 `rect` 处于同一空间，原点左上、Y 轴向下。`guiScale` 只用于 `.scaled` / `.unscaled` 的换算，不是绘制坐标的一部分。
 - **UV 处于图像像素空间，且允许越界**。平铺（repeat）与九宫格策略依赖越界 UV 加纹理环绕模式，后端**不得**在这里做钳制。
-- **`guiScale` 必须在运行期保持稳定**。组件持有的 `scale` 是建树那一刻的快照，若中途改变缩放，已建好的组件仍会按旧值计算。
-- **`withScissor` 嵌套求交，`withTransform` 嵌套复合**。裁剪是**提交期**的栅格状态：后端进入/退出裁剪作用域前必须把自己排队的顶点先交出去，否则那些顶点会被错误的区域裁掉。变换不是提交期状态——顶点在绘制时就已经烤进了矩阵。
-- **HUD 与覆盖层必须等平台就绪后再画**。平台在首次加载完成前，它自己的管线/shader 缓存可能还没建好；这时提交一次绘制会让平台编出一个无效管线并缓存整个进程——OpenGL 常常宽容，Vulkan 会直接崩。判断"就绪"是平台知识（Fabric 上是 `Minecraft.isGameLoadFinished()`），所以这一条由后端在自己的每帧入口把关。
+- **`guiScale` 可以随输出尺寸改变。** 宿主在进入本帧构建前更新尺寸，组件在声明时保存 `scale` 快照。MC 取游戏 GUI 倍率，Web 按画布 backing 尺寸算，Window 按 Swing 面板尺寸算。
+- **`withScissor` 嵌套求交，`withTransform` 嵌套复合。** 后端可以记录作用域，也可在原生状态切换前提交旧批次。当前三个后端的旋转、透视和无效裁剪边界见[渲染](render#旋转后的裁剪)。
+- **HUD 与覆盖层要等平台就绪。** Minecraft 1.20.1 由宿主等待加载覆盖层退出，其他分支按自身 GUI 管线与资源时序处理。[Fabric 后端实现](backend-fabric)
 - **`getFont(name)` 必须对同一名称返回同一实例**。文本行在布局期与渲染期分别取字体，并用引用比较判断"字体是否被换掉了"。
 - **帧末必须有兜底提交**。框架不再提供 `flush()`：绘制只保证"按调用顺序发起"，什么时候真正提交是后端的事；但一帧结束前，之前排队的顶点必须全部出去。
-- **顺序契约是唯一的硬要求**：每个绘制按调用顺序生效。后端可以批处理、延迟、甚至重排，只要保证"相交的保持先后、不相交可任意换位"——不相交的两笔交换顺序不改变任何像素，这是可证明的。mc 后端因此改成**先记录再重放**：每笔绘制记下屏幕空间顶点与包围盒，用重叠偏序求"批次最少"的顺序后重放。实测 `TestLayoutPage`：提交 41→5、类型交替 38→3、UI 帧耗时中位数 6186→3058 µs，画面逐像素一致；排序后默认开启断言，用**从顶点重算的包围盒**（而非排序器缓存的盒）独立复核，任何相交对被反序就抛异常。`-Dkotlinmcui.order.reorder=false` 可关掉重排回到即时绘制。
+- **输出等价于调用顺序。** 像素确定不相交且同处一组有效绘制状态的普通图元可换位。MC 默认记录顶点并按重叠顺序合批，非可移动的原生操作在其声明位置执行。`-Dkotlinmcui.order.reorder=false` 切到旧的立即路径，混合立即绘制与原版缓冲时可能不等价。测量与独立断言范围见[Fabric 后端实现](backend-fabric)。
 
 
 变换与裁剪栈由后端自行用平台原生能力实现，只要满足上述语义。
@@ -111,14 +118,14 @@ root.screenFactory.create(title) { /* DSL */ }.show()
 1. 把 `root.rect` 设为整屏尺寸；
 2. 在 `context(renderer, renderParam, root.input.mouse)` 里调用 `root.component.render()`，并在帧末把自己排队的顶点提交出去。
 
-`root.component.render()` 会把整屏矩形分发给 Overlay 层子节点，然后按逆序渲染。它内部会重算悬停状态，所以**输入与渲染不需要各自维护一套坐标判定**。
+`root.component.render()` 先把视口复制给所有直接子节点，再逆序绘制，最后用当前鼠标位置更新悬停身份与朗读内容。
 
 ### 输入由后端采集
 框架不采集输入。后端必须在平台回调里转发到根节点对应的方法：`keyDown` / `keyUp` / `mouseDown` / `mouseUp` / `mouseMove` / `mouseScrollVertical` / `mouseScrollHorizontal` / `charTyped` / `dropFiles` / `globalPreedit`。修饰键由后端从平台位掩码填充，框架内部不做推导。
 
 根节点的 `mouseDown` 会先根据命中结果转移焦点，然后**仍然**把事件向下传递——点击既是焦点操作也是普通事件。
 
-关闭的唯一出口是 `dataStore.onClose`。不要在这个回调里再调 `dslScreen.close()`，那会造成递归。
+关闭页面时，`dslScreen.close()` 清理该页的局部和稳定属性，再调用 `dataStore.onClose` 让宿主处理返回等动作。在回调里再次调用 `dslScreen.close()` 会递归。临时卸载页面可以保留它的状态。[组件模型](component.md)
 
 `dataStore.pauseGame` 默认为 `true`，是否使用由后端决定。
 
@@ -153,23 +160,20 @@ UI 构建状态是线程受限的：`DslContext` 记录创建它的线程，所�
 最低限度可以这样：
 
 1. 选一个渲染参数类型 `RP` 与 screen 类型 `SC`（测试后端两者都是 `Unit`）；
-2. 实现 `renderQuad` 一个方法，三种矩形方法就都能用了，界面即可画出来；
+2. 实现 `renderQuad` 与 `renderTriangles`。三种矩形辅助函数共用四边形原语，原生风格的装饰方法仍是独立 SPI；
 3. 字体需要实现行高、字形度量、字形绘制；字形需要提供字宽、粗体偏移、阴影偏移；
 4. `create()` 返回一个 holder，`show()` 里交给平台打开界面；
-5. 帧循环里按上面的三件事驱动根节点。
+5. 按上面的帧循环设置视口、驱动根绘制，并提交已经排队的绘制。
 
 测试用的假后端是这方面最可靠的样本：它把各接口分别委托给独立的小实现类，`create` 直接构造 `DslDataStore` 与 `DslScreen`，并提供一个"跑一帧"的辅助函数（设置鼠标、设置根矩形、渲染、帧后清理）。它也展示了如何用固定的字体度量（字宽与行高）让文本布局可断言。
 
-## 未使用的接口成员
-"框架没有调用"与"没有消费者"是两件事，这条清单按后者才成立：
+## 平台能力的使用位置
 
 - `isMouseDown` 的裸索引入口**不是死成员**：`isMouseDown(button: MouseButton)` 的默认实现就委托给它，而枚举重载被框架每帧调用做拖动对账（见[颜色](color)）。
 - `reloadLocalImage` **不是死成员**：它是公开的用户 API，`docs/components/image.md` 明确教用户在本地文件变化后刷新缓存。DSL 层有一个同名的、要求 `DslExecuteContext` 的包装，就是给用户的事件处理器用的入口；平台层的这个方法没有框架内部调用点，但框架不调用不等于没有消费者。
-- `localImage` / `remoteImage` / `translate` 在**帧线程**上调用，**不允许等待 io**（读文件、解码、开 socket、等待被这类工作持有的锁）。非 suspend 的函数本来就隐含这个承诺，而 window / web 两个实现都做成了同步 `ImageIO.read`——所以这条写进了接口注释。正确做法是先把工作丢给别的 dispatcher，这一帧返回 `empty`。
+- `localImage`、`remoteImage` 和 `translate` 可在帧线程调用。MC、Window 与 Web 的本地图像路径都把读盘与解码交给后台，资源就绪前返回 `ImageHolder.empty`，完成后在各自帧线程发布。
 - `remoteImage` / `reloadRemoteImage` **没有默认实现**：没有 http 能力的后端也要给出实现——返回 `empty` / 空操作即可（页面照常渲染，网络图片不显示），**不要抛**。加一个默认实现会让"所有后端都必须有 http"或"所有后端都可以不管网络图片"这两种隐含契约二选一，所以交给实现方决定。
 - **`start` 之前框架用 `UnpublishedUtils` 回答**：`translate` 返回 `null`（调用方回退到 key）、`isInWorld` 为 `false`、图片一律 `empty`、两个 reload 都是空操作、`quit` 直接退出进程。**全部良性，没有任何会抛异常的成员**；调度器不在这里——它属于根（`DslRootUtils.sessionDispatcher`），所以入口的 `initialize()` 可以安全地翻译文本、读元数据。
 - **图片缓存淘汰是可选项**：后端可以永不淘汰。若要做，一种可行做法是——命中即刷新 `lastUsed`、每帧 `sweep`、按墙钟 TTL 淘汰、淘汰时释放纹理（mc 的 `TextureManager.release`），否则 `reloadLocalImage` 会不断留下 `minecraft:dynamic/dslimageid_N` 这类永不释放的纹理。这是**建议**，不是接口约束。
-- `isInWorld` **确无消费者**：跨四个仓库的 `src` 都没有调用点，也没有任何文档使用它。而且它与下面的约定重复——"是否就绪"是平台知识、由后端在自己的每帧入口把关，框架再暴露一个世界判定没有额外信息。
-- `openUri` **确无消费者**：同样跨四仓零调用，文档里也没有会出现链接的组件。要用它，得先有一个真的会打开链接的组件。
-
-后两条是删除候选，前两条应当留下。改动接口前请以这份清单为准，不要按"框架没调"一刀切。
+- `isInWorld` 是公开的平台查询。MC 检查游戏世界是否存在，Web 和 Window 返回 `false`。Core 测试覆盖尚未发布平台工具时的默认结果。宿主另行决定何时开始绘制。
+- `openUri` 由每个 Root 的工具实现。当前内置控件没有打开链接的操作。评估公开接口时还须考虑使用库的外部页面。

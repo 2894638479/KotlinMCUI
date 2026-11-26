@@ -5,7 +5,7 @@ parent: Dev
 ---
 
 # 上下文
-用户书写的 UI 代码需要一个"当前正在构建什么"的隐式环境：当前身份、当前子节点列表、当前缩放、当前主题色。KotlinMCUI 用 **Kotlin 上下文参数（context parameters）** 表达这件事，而不是自定义接收者加 `@DslMarker`，也不用编译器插件。
+用户书写的 UI 代码需要当前身份、子节点列表、缩放和主题色。KotlinMCUI 用 **Kotlin 上下文参数（context parameters）** 声明这些依赖，部分构建和执行上下文还标有 `@DslContextMarker`。
 
 ## 为什么不直接用一个接收者
 如果所有 DSL 函数都写成 `DslContext.() -> Unit`，那么任何拿到上下文的函数都能读写全部状态，无法在类型上区分"这个函数只读缩放"与"这个函数会注册子节点"。
@@ -17,13 +17,13 @@ parent: Dev
 | `DslScaleContext` | `scale` | `scaled` 单位换算、子组件继承缩放 |
 | `DslIdContext` | `identity` | 身份派生、属性作用域寻址 |
 | `DslChildrenContext` | `children` | `collect` / `remove` |
-| `DslDataStoreContext` | `dataStore` | `backend`、`translate` 等派生属性 |
+| `DslDataStoreContext` | `dataStore` | 属性作用域、`root` 和 `screenTitle` |
 | `DslColorContext` | `color` | `Color.mixed` 主题混色 |
 | `DslPreventContext` | 阻止聚合 | `Modifier.align` 的参数 |
 | `DslExecuteContext` | `dataStore` | 属性/动画初始化块、事件回调 |
 | `DslTextBuilderContext` | 文本构建 | `emit` 等 |
 
-每个接口都带 `companion object { operator fun invoke(...) }` 工厂，返回匿名实现，因此可以凭空构造一个只含单一能力的上下文（例如 `DslIdContext(id)`）临时满足某个函数的签名要求。
+身份、缩放、颜色和数据存储接口提供单能力工厂。例如 `DslIdContext(id)` 可以为一次属性声明提供寻址环境。子节点集合由正在构建的容器提供。
 
 用 `context(...)` 声明的函数在调用点自动取得所需能力，调用者只需要身处一个提供了这些能力的词法范围内。
 
@@ -40,7 +40,7 @@ parent: Dev
 
 进入一个作用域时保存旧值、写入新值；离开时在 `finally` 中恢复。这一保存/恢复对由 `withField` 统一实现，对外暴露成 `withIdentity` / `withChildren` / `withScale` / `withColor` / `withOverlays`。
 
-这样做是出于性能：整棵树**每帧都会重建**，如果每进入一层容器都新建一个上下文对象，逐帧分配量会与树的深度成正比。复用同一个对象之后，进入/离开作用域只付出两次字段读写。
+`DslScreen.build` 每次创建一个构建上下文。普通容器复用这一对象，嵌套作用域只替换相应槽位，避免为每层分配新上下文。离开作用域后槽位恢复，后来执行的事件回调需要在构建时捕获所需值或属性引用。
 
 ### 未设置的槽位必须报错
 "没有当前缩放"和"缩放是 0"是完全不同的两件事。`_scale` 用 `NaN` 初始化，读取时校验：
@@ -50,28 +50,28 @@ parent: Dev
 - 未设置或为 NaN 的缩放 → `undefined scale`
 - 未设置的 Overlay 槽 → `undefined overlays`
 
-宗旨是让误用立刻炸掉，而不是产生一个看起来合理但错误的尺寸。缩放为 0 在 `DslScreen` 的委托构造阶段是真实存在的合法取值，所以判据是 `isNaN` 而不是"等于 0"。
+`DslScreen` 在创建布局委托时使用尺度 0，实际构建时从 `DslDataStore.scale` 读取 `renderer.guiScale`，没有渲染器时回退到 1.0。`withScale` 临时替换局部尺度，退出时恢复。本版本只拒绝 NaN；它自身不变换已有几何坐标。
 
 ## 线程约束
-UI 构建状态只在创建它的那个线程上有效。`DslContext` 在构造时记录 `Thread.currentThread()`，所有槽位的读写都先经过 `checkThread()`，不匹配时报出当前线程与期望线程。
+UI 构建状态只在创建它的那个线程上有效。`DslContext` 在构造时记录 `Thread.currentThread()`，读取可变槽位或进入 `withField` 时会核对线程。固定的 `dataStore` 引用随上下文创建。
 
-这不是可选优化，而是设计前提：上下文对象是共享可变的，一旦多个线程同时构建 UI，保存/恢复对会互相踩踏。跨线程的数据准备必须先在后台线程算好，再回到主线程渲染——见 [协程](coroutine)。
+同一上下文的作用域保存与恢复必须在同一线程执行。后台任务准备数据后，把要给界面使用的结果交回所属 Root 的会话线程。见[协程](../basic/coroutines)。
 
 ## 单位
 `scale` 是"用户界面缩放"，与 Minecraft 的 GUI Scale 同源。DSL 里的尺寸有两种写法：
 
-- `N.px`：物理像素，不随缩放变化
+- `N.px`：当前输出的坐标单位，不随 DSL 缩放变化
 - `N.scaled`：等于 `px * ctx.scale`，随缩放变化
 
 `scaled` 是对 `Double` / `Float` / `Int` 的扩展属性，需要 `DslScaleContext`。反向换算由 `Measure.unscaled` 提供。
 
-推荐尺寸是 `9.px` 的整数倍（`9.px` 相当于缩放 1 下的一个字宽），这样在不同缩放与不同字体下都能对齐。
+默认文本尺寸常用 `9.scaled`。需要按字宽对齐时，使用当前字体的度量结果。
 
 ## `DslFunction`
 ```kotlin
 typealias DslFunction = context(DslContext) () -> Unit
 ```
-所有"构建一段 UI"的位置都用这个类型。它是普通函数类型，不是带接收者的 lambda，因此不能通过 `this` 访问上下文——只能通过 `context(...)` 参数声明，或者使用 `dsl` 包里的扩展属性（`identity`、`children`、`backend`、`local`、`stable`、`static` 等）。
+页面和普通容器的内容块使用这个类型。可通过命名上下文参数，或 `dsl` 包的 `identity`、`local`、`stable`、`session`、`static` 等扩展访问构建环境。
 
 `dsl/DslFunctions.kt` 提供常用动作：
 
@@ -83,9 +83,11 @@ typealias DslFunction = context(DslContext) () -> Unit
 | `withColor(color) { }` | 局部改变主题色 |
 | `Iterable.forEachWithId { }` | 遍历并给每个元素一个基于元素本身的身份 |
 | `collect(component)` / `remove(child)` | 手动增删子节点 |
-| `translate(string, vararg args)` | 取翻译文本，缺失时回退为原文 |
-| `showScreen(title, function)` | 新建并展示一个 Screen |
+| `translate(string, vararg args)` | 通过进程发布的 `dslUtils` 取翻译，缺失时回退为原文 |
+| `showScreen(title, function)` | 通过执行上下文所属 Root 的工厂创建并展示 Screen |
 | `localImage(file)` / `remoteImage(url)` / `imageResource(location, w, h)` | 构造图像引用 |
+
+`DslExecuteContext` 向属性初始化与内建事件回调提供 `DslDataStore`。点击可以先修改已捕获的属性，下一帧由同一身份的声明取回新值；也可以调用 `showScreen`，或由 `closeScreen` 释放所属 Screen 的属性并通知宿主返回。挂载、卸载与切页由宿主完成，见[身份与属性](identity)。
 
 ## 颜色作用域
 主题色是构建期概念。组件在自己的构造表达式里读取 `Color.WHITE.mixed` 把它**立刻求解成一个普通 `Color` 值**并保存；渲染阶段不再做任何颜色运算。所以颜色不是响应式的——`withColor` 换色只影响当帧新建的组件树，而树本来就每帧重建，因此实际表现仍然是即时生效。
@@ -101,7 +103,7 @@ typealias DslFunction = context(DslContext) () -> Unit
 ### 作用域如何穿过延迟构建的容器
 容器是延迟构建的：`Box{}` 在被书写时只创建组件，它的 body 要等到自己的 `build()` 阶段才执行，Overlay 的 body 更是排在单独的构建阶段。此时调用者的颜色作用域早已离开。
 
-因此容器在**创建时**记下当时的主题色，在执行 body 时重新应用。这与身份、缩放的处理完全一致（组件在创建时记下身份与缩放，执行 body 时再放回去），于是
+因此普通容器在创建时记录声明处的主题色、身份和尺度。`DslScopeImpl.build` 恢复颜色，`DslChild.Group.buildThis` 安装该节点的身份、尺度和子节点集合，再执行 body。Overlay 的收集槽由 Screen 为当前批次提供。
 
 ```kotlin
 withColor(Color.RED) {
@@ -109,4 +111,4 @@ withColor(Color.RED) {
 }
 ```
 
-符合直觉。
+这里 Button 构建时仍读取红色。

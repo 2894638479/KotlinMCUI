@@ -6,9 +6,24 @@ parent: Dev
 
 # Fabric 后端实现
 
-这一页讲官方后端的 **Fabric** 实现（独立仓库 `KotlinMCUI-backend`，Fabric 侧维护 `fabric-26.3`、`fabric-1.21.1` 与 `fabric-1.20.1` 三条分支）**为什么这么做**；Forge / NeoForge 侧的差异见[移植](../backend/porting)。契约本身见[后端接口](backend)，使用与构建见[后端](../backend/index)一章；下文除 [`1.20.1` 分支的差异](#fabric-1201-分支的差异)一节外，描述的都是当前这一支（`26.3`）。
+当前对照源码为 `KotlinMCUI-backend` 的 Minecraft 1.20.1 `a7a7fa2`，与 Core `f8d1a91` 配对。下文先讲这条基线的实际链路，再保留较早的 26.x 适配背景。[后端接口](backend) · [移植](../backend/porting)
 
-## 组装方式
+## Minecraft 1.20.1 基线
+1.20.1 的 `Entry.onInitialize()` 先安装进程元数据和发现入口。`MinecraftMixin` 在客户端构造器结束后发布 `Utils`。发布成功的一方运行入口 `launch()`，并接管游戏自己的 GUI、输入回调和预览。宿主随后用 `Input`、`Renderer`、`ScreenFactory` 和 `Utils` 构造自己的 `Root`。`WrappedScreen` 的 `added`/`removed` 管理该根的挂载句柄，隐藏时保留页面状态，关闭回调请游戏切回建屏时捕获的父屏。
+
+- **帧入口与尺度**。`GameRendererMixin` 重定向 `GameRenderer.render` 中的 `GuiGraphics.flush()`，临时对位姿乘 `1/guiScale`。`Root.frame` 先清扫本地图像缓存，在 `mc.overlay` 存在时跳过 DSL 绘制。输出可用后以 `screenWidth/screenHeight` 写根矩形，用 `Input.mouse` 驱动渲染，帧末由 `Renderer.endFrame` 提交，再回到原版 flush。旧 GLFW 光标回调直接存窗口坐标。窗口、framebuffer 与 GUI 位姿的 DPI 比值若不一致，需要单独验收。
+- **绘制顺序**。默认记录填色、纹理和字形的顶点。重放在给定裁剪状态内按相交依赖贪心合并同类型，填色与纹理用 `Tesselator` 和原版 shader，字形走原版字形 `RenderType`。裁剪进出、原生 item/tooltip 和不可记录的四边形投影是提交边界。四角颜色仍是分三角形插值。关闭 `kotlinmcui.order.reorder`（设为 `false`）会走旧立即路径，混合原版缓冲时可能改变画面。
+- **变换与裁剪**。仿射应用于 `Matrix4f` 位姿，普通顶点录入后可跨变换作用域合批。非仿射矩阵保存在 renderer，四边形在调用时手工投影。字形仍只使用仿射位姿。`withScissor` 将传入矩形按 GUI 倍率除并取整，原版 `GuiGraphics` 栈按轴对齐矩形求交，没有把矩形映射到当前位姿。1.20.1 的两处客户端 Mixin 为 `MinecraftMixin` 与 `GameRendererMixin`。
+- **截图与输入法**。`Screenshot.grab(gameDirectory, name, target, consumer)` 由游戏在游戏目录下写 `screenshots/`。GLFW 3.3 接收鼠标、键盘、滚轮和拖放。`charMods` 当前通过 `Char(codepoint)` 投递，无法可靠保留补充平面字符。`setPreeditArea` 为空，本分支没有原生预编辑与候选框定位。
+- **未知键码**：GLFW 键码到框架 `Key` 的映射是一张"码 → 码"的表，未列出的码原样透传，再用 `Key(code)` 构造——`Key(code)` 不校验，而 `Key.custom(code)` 只接受框架自己的 custom 区间（`CUSTOM_RANGE_START` 起）。**不要用 `Key.custom(Key.A.code + i)` 这类写法**：它的参数应是平台码，传框架自己的键码既错又会抛。另外别把这张表的构造放进会被输入回调触发的顶层初始化器里：一旦它抛异常，`InputKt.<clinit>` 失败，**任何一次输入都会崩**（表现为 `ExceptionInInitializerError` + `custom key codes must be in the extension range`）。1.20.1 后端在 `register` 里主动构造并记录映射条数，正是为了让这种表在启动时就暴露问题。
+
+历史提交记录了两次 `TestLayoutPage` 观察。Core `f8d1a91` 的提交记录为 Minecraft 1.20.1 私有游戏目录，帧中位数 6186→3058 µs。后端 `a7a7fa2` 的提交记录明确取 30 个稳态帧，帧中位数 5116→3306 µs，提交相关时间 1841→421 µs。两份记录均报告提交 41→5、类型交替 38→3 和有限页面的像素一致性。耗时是墙钟数据。完整计数说明在后端 `docs/dev/draw-reorder.md`。本次基线的 Minecraft 人工验收按操作单独记录。[测试记录](testing.md)
+
+## 26.x 适配背景
+
+以下机制来自较早的 26.x 文档，移植时须按目标分支核对。
+
+### 组装方式
 后端要填的是四个互相独立的职责接口：渲染、环境元数据、平台工具、输入。实现上是**一个薄聚合对象 + 接口委托**：
 
 - 每个职责各自是一个单例实现（渲染器、元数据、工具、输入），**互不引用**，也不引用聚合对象本身；
@@ -18,20 +33,20 @@ parent: Dev
 
 **"互不引用"是约束而不是风格。** 聚合对象的类初始化会立刻读取四个单例的 `INSTANCE`，如果某个单例在自己的静态初始化里反过来读聚合对象，先被初始化的那一侧就会看到 `null`（另一侧的 `INSTANCE` 还没赋值），结果是 `ExceptionInInitializerError`，而且只在这两个类的初始化顺序反过来时才出现。输入的调度器因此取自"工具"这一职责，而不是聚合对象。
 
-## 三处 Mixin，三种不同的理由
+### 三处 Mixin，三种不同的理由
 后端的适配难点都在"核心库不该知道平台类型"这条线上，凡是必须插进游戏内部时机的地方就只能用 Mixin。
 
 **注册输入回调**：GLFW 的回调必须在窗口存在之后安装，而窗口是在游戏主类构造时创建的。因此在主类构造器返回处注入一次，立刻安装全部回调。回调里统一遵守一条规则——**先给框架，框架没消费才调用被替换掉的上一版回调**，这样原版界面（例如原版文本框、聊天栏）仍然可用。
 
 **把界面插进 GUI**：从 26.x 起，GUI 渲染分成"提取渲染状态"和"统一绘制"两步。后端在 HUD 的提取阶段插入，把 DSL 界面作为新的绘制层追加进去，并在调用前把位姿缩放 `1/guiScale`——核心的坐标空间是**物理像素**，而 GUI 位姿空间是逻辑像素。
 
-选择 HUD 阶段而不是某个 Screen，是因为核心只有一个进程级根节点，Screen 与 Overlay 全挂在它下面；HUD 每帧都会跑，天然覆盖两种界面。
+游戏后端使用自己拥有的单个输出根，Screen 与常驻 Overlay 都挂在其下。游戏每帧的 GUI 钩子同时覆盖这两类界面。
 
 **给位姿矩阵补第三行**：二维仿射矩阵无法表达透视。后端直接给 JOML 的二维矩阵类补了一行（第三行），并在顶点变换的入口处做**投影除法**，于是不需要自定义着色器就能支持 `perspective`。
 
 代价要说清楚：这是对**库类**的全局改动，所有使用该矩阵的代码都跟着被改（虽然默认值下行为与原来完全一致）。栈的压栈/出栈恰好是"从另一个矩阵赋值"实现的，所以只要赋值与拷贝构造器都带走第三行，嵌套就是安全的——这也解释了为什么这类改动看起来"只差一行"却容易漏。
 
-## 为什么需要访问扩大器
+### 为什么需要访问扩大器
 Mixin 解决"插进去"，访问扩大器解决"看得见"。后端需要访问的私有成员分四类：
 
 | 类别 | 用途 |
@@ -43,20 +58,20 @@ Mixin 解决"插进去"，访问扩大器解决"看得见"。后端需要访问�
 
 代价是这些签名会随游戏版本变化，且**报错发生在运行期**。长参数构造器（样式、物品栈）与参数具体的方法（内部 blit）最容易失效，移植时要优先核对，见[移植](../backend/porting)。
 
-## 渲染模型带来的约束
+### 渲染模型带来的约束
 - **绘制是延迟的**：调用绘制原语时只是把"渲染状态"入队，真正的绘制发生在帧末。因此提交时**必须快照位姿矩阵**（按值拷贝），不能把位姿栈的引用存进队列。
 - **几何由核心算好**：核心交来的是一个四边形的四个角、四个角的颜色，以及（带纹理时）图像像素空间里的源矩形。后端把它们塞进自己注册的管线；带纹理时把 UV 按图像声明的像素尺寸归一化。因为绘制是延迟的，六个顶点只能存在绘制元素的字段里——不能共用暂存数组，否则先入队的元素会在提交时读到后来者的数据。
 - **裁剪坐标系**：裁剪矩形以物理像素给出，游戏会按**当前位姿**把它变换到屏幕空间，所以裁剪必须在变换之后的坐标系里提交——这也是核心把裁剪做成装饰器（而不是父容器属性）的原因。
 - **没有固有尺寸的绘制**：矩形、图像、物品都由核心算好尺寸再交下来，后端不做布局推断。
 
-## 输入与输入法
+### 输入与输入法
 - 所有事件统一经**主线程调度器**派发（游戏自身就是一个 `Executor`），保证处理时机落在确定的帧内位置，而不是在 GLFW 回调的调用栈里直接改 UI 状态。
 - 未消费的事件回落到上一版回调，原版行为得以保留。
 - **字符输入按 UTF-16 单元投递**：补充平面字符是一个事件但两个单元，后端把它拆成代理对；否则会被截断成私用区字符。
 - **输入法**分两条路：有焦点组件上报预编辑区域时，组合文本由框架（或组件自己）绘制，此时**不**透传给平台；没有时说明框架没在用输入法，要透传，否则原版输入会失效。
 - 鼠标位置由光标回调维护，按键/滚轮/拖放/按键走同一套"先框架后平台"的判定，返回值决定是否继续传播。
 
-## 自检页为什么在框架里
+### 自检页为什么在框架里
 **时序在框架里，平台只提供两个动作。** 框架的预览会话（`io.github.u2894638479.kotlinmcui.backend.DslPreview`）负责解析页面引用、等首帧、按帧等待、判定、截图与退出码；后端只需实现 `DslRootUtils` 的 `capture`（把当前帧写成文件并返回路径——MC 是在 IO 线程写完才回调的，所以它是 `suspend`）与 `DslPlatformUtils` 的 `quit`（退出码为 0 走游戏自己的关闭，非零则直接离开，因为游戏关闭总是报成功，而不可门禁的运行没有意义）。页面本身是框架里公开的顶层 `context(DslContext)` 函数，用**引用**指定，不需要注册。
 
 **框架里没有"屏幕背景"这个概念，所以预览也不补背景。** 背景就是一个组件：`DefaultBackground()` / `defaultBackground()` 铺的是它所在容器的矩形，放在哪里、与子组件的绘制先后都由页面自己决定。于是"页面打开了"和"页面有背景"是两件独立的事——自检页要背景就自己挂，框架不做隐式补全，预览会话也就只调用页面本身。
@@ -73,7 +88,7 @@ Mixin 解决"插进去"，访问扩大器解决"看得见"。后端需要访问�
 
 **`DslFunction` 只在参数位置存在。** 框架里所有需要它的地方都把它当形参（`create(title, dslFunction)`、`showScreen(title, function)`、`tooltip(function)`），由调用方用尾随 lambda 填，框架在自己的上下文里调用它。不要在无 context 的函数里试图**构造**一个 `DslFunction` 值：Kotlin 只对参数位置与初始化器传播 context 类型，`when` 分支不会，函数引用也不行。预览会话按引用解析出来的页面正是这么调用的——在 `create(name) { page.draw() }` 的尾随 lambda 里，context 由那个形参自带。
 
-## 为什么 HUD 要等游戏加载完成
+### 为什么 HUD 要等游戏加载完成
 后端的每帧入口（`DefaultBackend.render`）在 `Minecraft.isGameLoadFinished()` 之前直接返回。这不是保守，而是**必须**的：
 
 框架的文字与贴图都走游戏自己的 GUI 管线（字体、文字管线等）。首次资源重载应用之前，`ShaderManager` 的 shader 源码缓存还是空的，此时向它要一个 shader 会拿到 `null`——`VulkanDevice.compileShader` 于是编出一个 shader 无效的管线，而**这个无效结果会被缓存整个进程**。OpenGL 对此宽容（管线懒编译，首次真正使用发生在缓存就绪之后），Vulkan 严格：真正要画文本时 `VulkanRenderPass.setPipeline` 直接抛 `Pipeline is not valid (may contain invalid shaders?)`，表现就是"切到 Vulkan 立刻崩"，日志里是 `Couldn't find source for VERTEX shader (minecraft:core/text)`。
@@ -82,31 +97,13 @@ HUD 从第一帧就画（加载界面上也会画覆盖层），所以它正是�
 
 复现与验收：`JAVA_TOOL_OPTIONS="-Dkotlinmcui.preview=<任一页面引用>" ./gradlew runClient --args="--graphicsBackend vulkan"`（`--graphicsBackend` 是原版启动参数，取值 `default`/`opengl`/`vulkan`，强制后游戏忽略选项里的 `preferredGraphicsBackend`）。
 
-## `fabric-1.20.1` 分支的差异
-同一套契约在两个 Minecraft 版本上的落地方式不同。这里只列**必须按版本改写**的部分：
+## Fabric 1.20.1 发布
 
-- **HUD 就绪门控**：1.20.1 没有 `isGameLoadFinished`，用 `Minecraft.getOverlay() != null`（加载覆盖层在场）等价表达。
-- **绘制原语**：1.20.1 的 `RenderType` 既没有三角形类型、`create` 也不公开（`NO_CULL`/`NO_DEPTH_TEST` 等还是 protected），所以热路径用原版批处理——未贴图走 `RenderType.gui()` 的一个四边形，贴图且四角同色走 `innerBlit`；只有"贴图 + 逐顶点颜色"和三角形列表 `renderTriangles` 走公开的 `Tesselator` + `BufferBuilder` 立即模式。**立即模式不是 `RenderType`，必须自己 `disableCull()` / `disableDepthTest()`**，否则一个图形都画不出来（多边形自检页曾经只剩文字，就是这个原因）。
-- **四边形的对角线**：`RenderType.gui()` 是 QUADS，用哪条对角线切开由平台决定；框架产生的四角颜色都是轴仿射的（滑块轨道的 `(c0,c1,c0,c1)`、装饰器的单色），所以看不出来，但四角颜色完全任意的调用会看到差异。
-- **透视**：1.20.1 的位姿矩阵是 `Matrix4f`，后端直接用九参构造把 `m20/m21/m22` 带进去，不需要 26.2 那种给 JOML 二维矩阵补第三行的 mixin。
-- **HUD 注入点**：`GameRendererMixin` 重定向 `GuiGraphics.flush()`（26.2 是在 `Gui.extractRenderState` 里重定向 `applyCursor`）；注入时把位姿按 `1/guiScale` 缩放，框架的坐标因此仍是物理像素。
-- **截图**：`Screenshot.grab(gameDirectory, name, target, consumer)` 的第一个参数是**游戏目录**，平台自己会拼 `screenshots/` 并创建它。
-- **输入法**：GLFW 3.3（1.20.1）没有预编辑光标 API，`setPreeditArea` 是空实现（26.2 会调 `glfwSetPreeditCursorRectangle`）；键盘事件、字符输入与文件拖放的行为一致。
-- **未知键码**：GLFW 键码到框架 `Key` 的映射是一张"码 → 码"的表，未列出的码原样透传，再用 `Key(code)` 构造——`Key(code)` 不校验，而 `Key.custom(code)` 只接受框架自己的 custom 区间（`CUSTOM_RANGE_START` 起）。**不要用 `Key.custom(Key.A.code + i)` 这类写法**：它的参数应是平台码，传框架自己的键码既错又会抛。另外别把这张表的构造放进会被输入回调触发的顶层初始化器里：一旦它抛异常，`InputKt.<clinit>` 失败，**任何一次输入都会崩**（表现为 `ExceptionInInitializerError` + `custom key codes must be in the extension range`）。1.20.1 后端在 `register` 里主动构造并记录映射条数，正是为了让这种表在启动时就暴露问题。
-- **类初始化顺序**：`Input` 的调度器取自 `Utils` 而不是聚合对象 `DefaultBackend`，否则两个类会互相初始化并留下半个对象。
+后端的 `release.yml` 在推送 `v*` 标签时运行。`assertReleaseTag` 核对标签与该分支构建的完整版本，依照 `v<版本>` 将其中的 `+` 换成 `-`。通过后才调用 `publishMods`，向 Modrinth、CurseForge 和 GitHub 发布。同一提交的普通分支推送只触发 CI。
 
-## 发布
-发布由标签驱动：`publishMods` 只在目标标签**尚不存在于 origin** 时启用，标签名是 `v<版本号>`（`+` 换成 `-`），发布类型由版本号里的关键字决定（`alpha` / `beta` / 其它视为正式）。Modrinth、CurseForge 与 GitHub Release 各需要一份环境变量里的 token；没有 token 时不要执行发布任务。
-
-**"哪些参数有默认值"只有 Kotlin 反射说得出来。** Java 反射能看到的唯一痕迹，是编译器为带默认值的参数生成的 `name$default` 方法——而它**只要有一个参数带默认值就存在**，所以说不出是哪几个：`(ctx, required: Int, optional: String = "d")` 与全默认的页面在 Java 反射下无法区分，按"有 `$default` 就是页面"的规则，前者会被静默传入 0/null。判定因此改走 Kotlin 反射：`KFunction.parameters` 里 `kind` 为 `VALUE` 的那些就是页面自己的参数（上下文参数有独立的 `CONTEXT` kind），逐个问 `isOptional`，全为真才接受，否则拒绝并点名。`isOptional` 的定义还带出第二个坑：成员函数**覆写**时，超类声明有默认值也算 optional，可这种类自己没有 `name$default` 可调，所以"全都 optional"之后还要确认 `name$default` 确实存在于**这个类**上。
-
-Kotlin 反射是**编译期依赖**：核心库只写 `compileOnly(kotlin("reflect"))`，发布 jar 里没有它。运行期由平台提供——Fabric 的语言加载器已经把 `kotlin-reflect` 打进 `META-INF/jars/`，版本跟着它钉的 Kotlin 版本走。环境里没有 kotlin-reflect 时，带额外参数的页面一律被拒绝并写明原因，而不是退回"假定全默认"。
-
-同一套分工适用于核心库的其它平台依赖：`slf4j-api` 与 `fastutil` 由 Minecraft 自带（它们是启动器库，不在 merged jar 里），`kotlin-stdlib`、`kotlinx-coroutines-core` 与 `kotlinx-serialization-{core,json}` 由 FLK 的 `META-INF/jars/` 内嵌。所以核心库对它们只声明编译期依赖，`compileOnlyApi`（公开签名里出现过的）或 `compileOnly`（只在实现里用到的），**不写进发布元数据的运行期依赖**——否则消费者会被拖进第二份 coroutines/serialization，和 FLK 内嵌的那份撞在一起。后端不需要为这些做任何事：FLK 已经把库带进游戏进程。
-
-调用仍然走 `$default`：掩码位把 context 参数也算进去，页面自己的参数从第 1 位起；零值永远不会被读到，这正是"参数全部有默认值"换来的。返回值类型不参与判断，页面返回 `DslChild` 还是 `Unit` 都一样。
+发布类型按 `mod_version` 中的 SNAPSHOT、alpha、beta 或正式版本选择。Fabric Language Kotlin 提供 Kotlin 运行库等依赖，Core 公共签名与内部实现的依赖范围见[编译期依赖](adr/0002-compile-time-dependencies.md)。本地预览带默认参数的页面还需要能加载 `kotlin-reflect`。[预览参数决策](adr/0001-preview-parameterised-pages.md)
 
 ## 已知问题
 - 字体只支持默认字体：取字体接口忽略名称参数，同一实例服务所有名称（满足核心的"同名同实例"要求，但不能按 `FontDescription` 切换）。
-- 本地图片通过自定义标识注册进纹理管理器，没有卸载路径；"强制重新加载"只是把缓存项删掉再走一遍加载流程。
-- 变换的最小粒度是整个子树：核心的变换语义是一棵子树共用一个矩阵，因此无法让同一容器内的不同子节点使用不同的透视中心。
+- 1.20.1 的本地图像异步加载，渲染线程注册游戏纹理。显式 reload 或 60 秒未使用后的帧内清扫都会释放已注册纹理。异步加载完成后先校验对应条目仍然存在。
+- 1.20.1 的精度边界集中在原版轴对齐 scissor、部分图元的手工透视和字体原生位姿。各子树可以分别声明变换，字体和原生物品仍按各自的后端绘制路径执行。

@@ -46,11 +46,11 @@ fun DslChild.background(color: Color? = null) = change {
 
 ### 硬性规则
 - **不要覆写 `instance`、`identity`、`scale`**。它们描述的是整条链，不是当前层。
-- **要读内层尺寸时必须显式写 `it.contentMinWidth`**，不能读 `contentMinWidth`（那会经由 `instance` 回到最外层，形成自引用）。
-- **装饰器每帧重建**。任何跨帧状态都必须走 `local` / `stable` / `static`，不能在装饰器对象里放普通字段。
+- 覆写尺寸时从捕获的内层读取 `it.contentMinWidth`。查询 `instance.contentMinWidth` 会回到最外包装，可能递归进入同一个覆写。
+- 装饰器随声明重新构建。字段适合存本次构建的值、回调或模型引用。跨帧状态由属性作用域或调用者的模型持有。
 - 需要协程作用域时，在对象体里提前取 `val coroutineScope = local.coroutineScope`。放在回调里取只在回调触发的那一帧被访问，会被当成过期项回收。
 - 覆写带上下文参数的成员时，必须逐字复制 receiver 列表与泛型参数（`context(...)` 与 `<RP>`），否则不构成有效覆写。
-- `instance` 只能写入一次；在组件已经挂载之后再追加装饰器会报错。
+- `DslComponentImpl` 与 `DslScopeImpl` 的 `instance` 只能写入一次。普通 `DslChild.change` 只替换子槽中的引用，已经写入的 `instance` 不会跟着变。装饰链应在 `attachInstance()` 前完成。
 
 ### 装饰器目录
 效果类（绘制在内容下层或上层）：
@@ -82,17 +82,19 @@ fun DslChild.background(color: Color? = null) = change {
 | `onFilesDropped` | 文件拖放 |
 | `scissor` | 裁绘制并裁输入；输入上只筛按下/拖放/滚轮，移动与松开透传 |
 
-`clickable` 的两个细节：`enabled = false` 时它**整体短路返回内层**，而不是产生一个"禁用态装饰器"；它命中后**无条件消费**事件，且不在意具体是哪个鼠标键——同一个矩形里如果叠了两个可点组件，靠后者会被挡住。
+`clickable(enabled = false)` 让原节点直接留在槽中。启用时先让内层处理，只有左键在矩形内且内层未消费时才播放音效、执行回调并消费按下。已聚焦时也可由 Enter 激活。
 
 ## 生命周期
-每帧对每个组件按固定顺序调用：
+宿主写入 `root.rect`，以渲染器、绘制参数和鼠标位置作为上下文调用 `root.component.render()`。稳定的 `DslRootComponent` 推进根帧号，把视口复制到各挂载子节点，再逆序为各 Screen 执行以下步骤。
 
 1. `build()`：执行 body，产出子节点，然后递归 `build()` 子节点；
 2. `layoutHorizontal()`：父节点在自己可用区间内摆放子节点，然后递归；
 3. `layoutVertical()`；
 4. `render()`。
 
-**全树先做完横向布局，再做纵向布局**。这不是实现顺序上的偶然，而是语义约定：纵向测量可能依赖横向结果，最典型的是文本换行——必须先知道可用宽度，才能算出会折成几行、进而算出所需高度。个别组件（如 `LateBox`）会刻意打破这条约定见长，属于受控例外。
+普通主树先整体做横向布局，再做纵向布局，文本换行因此可以使用已分配宽度。`DslScreen.build` 先替换主子组和 Overlay 组，主树布局后再分批构建 Overlay，末尾加入内建 Tooltip 和 IME 浮层。候选内容没有单独的提交或恢复阶段，构建失败可能留下部分新子组。Screen 级帧末清扫见[身份与属性](identity)。
+
+`LateBox` 在第一次纵向布局运行内容块，同一帧后续纵向调用直接返回。旧 `LazyColumn` 和 `LazyRow` 在容器构建时声明并挂接直接子节点，`LazyScrollable.loadItem` 再按 Scroller 的测量需求构建条目子树。绘制只遍历布局选出的 `visibleChildren`；默认的 `DslScope` 事件、查询和导航仍以 `children` 为入口。因此离屏项可能有可导航的身份或被测量，但不会走绘制路径。
 
 ### 事件路由
 `DslScope` 是"容器 + 事件路由器"的默认实现。它的策略是：
@@ -118,10 +120,10 @@ fun DslChild.background(color: Color? = null) = change {
 
 无坐标重载 `testHit { }` 用于按身份定位组件（例如找当前焦点组件），不需要鼠标位置。
 
-裁剪与变换装饰器会各自覆写 `testHit`，使命中测试走与绘制相同的裁剪矩形/逆变换矩阵——保证"看得见就点得到"。
+裁剪与变换装饰器分别覆写带坐标的 `testHit`，使用本层矩形做门控或把位置逆变换后交给内层。装饰顺序决定使用的坐标空间。无坐标查询不经过这些空间检查。
 
 ## 全局状态
-焦点、悬停、朗读、IME 预编辑状态不放在组件上，而放在**根**（`DslRoot`）上：它们属于那个根的树，切换 Screen 不应让状态残留；同一进程里的多个后端各有各的根，因此这些状态是**每根**的，不是进程级的。设焦点由鼠标与键盘导航驱动，走的是根内部同一个入口；它**不**筛选 `focusable`，所以"根记录了焦点"和"组件报告 `isFocused`"是两件事。由代码主动设焦点的唯一入口是 `root.setFocus(identity)`（`source` 默认 `FocusSource.CODE`，`null` 表示清除）——"开屏就把光标放进输入框"用的就是它；`DslRootState` 保持 `internal`，所以 `setHovered`/`setPreedit`/帧计数都不在公开面上。
+每个 Root 有一份焦点、悬停、朗读与 IME 预编辑状态。挂载 Screen 时，`DslRoot.children.collect` 把该状态写入 Screen 的 DataStore；组件通过 DataStore 查询。卸载只摘除子槽，保留挂载状态引用，也不会自动清掉 Root 的焦点或组合状态。`root.setFocus(identity)` 可直接记录身份，显式传 `null` 清除；组件查询 `isFocused` 时还会检查 `focusable`。具体路由见[事件与焦点](event)。
 
 全局事件从根节点向下派发，顺序是**后序**的（先子后父）：子组件先知道自己失去了焦点，父容器最后才看到变化，便于父容器在子组件已更新后再做整体反应。
 

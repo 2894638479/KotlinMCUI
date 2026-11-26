@@ -4,7 +4,7 @@
 
 官方后端是**硬依赖**（Fabric 侧 `depends`、Forge 侧 `mandatory = true`、NeoForge 侧 `type = "required"`，两侧都要）：核心库和它 `META-INF/kotlinmcui/entries` 里的入口都是 Kotlin 编译的，运行时要由谁提供不该由核心库挑——具体用 Fabric Language Kotlin、Kotlin for Forge 还是 KotlinLangForge，由后端自己挑选并提供，核心库的元数据里因此**不出现任何语言提供者的名字**。
 
-两侧都是硬依赖还有第二层原因：框架的每一行代码都要经过后端能力（绘制、输入、环境、入口），**服务端也一样**——只装核心库、不装后端，服务端连一行代码都跑不起来。官方目前只做了客户端实现；服务端实现有两条路可选：只提供入口发现（同一份 jar 也允许被客户端加载），或连同窗口管理与渲染一起提供。后者能让**一份 jar 跨多个 Minecraft 版本、只按加载器分**，这也是核心库不写死游戏版本区间的直接动机之一。
+从加载器启动框架时，服务端也需要后端提供环境信息与入口发现。无界面宿主可以提供这两项能力，有界面宿主再提供绘制、输入和窗口管理。后端仓库分别保留 Fabric、Forge 和 NeoForge 的 headless 实现分支。四仓基线里的 `fabric-1.20.1` 是有游戏窗口的实现。
 
 Forge 侧的语言**加载器**与语言**提供者**是两件事：核心库没有入口代码，所以它在 **Forge** 上声明的是 Forge 自带的 low/no-code 加载器 `modLoader = "lowcodefml"`（Forge 文档原文：「Forge provides the Java loader `javafml` and low/no code loader `lowcodefml`」），这不需要任何 Kotlin 提供者去实现；提供者（KFF / KLF）只负责让 Kotlin 写的 `@Mod` 类能被加载，那是**后端**的事。
 

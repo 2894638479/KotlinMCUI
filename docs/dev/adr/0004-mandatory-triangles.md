@@ -17,7 +17,7 @@ fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder? 
 
 ## 理由
 
-- **可选能力会掩盖"声明了但实现是坏的"。** 7 条后端全都实现了这条能力，其中一条（neoforge 1.21.1）实际一个像素都不画——可选接口让这件事既不编译报错也不测试失败，最后靠人眼在能力页上才发现。强制实现把同类问题提前到编译期。
+- 当时的七条后端都声明了这项能力，其中 NeoForge 1.21.1 的实现实际没有画出像素。必实现成员能让遗漏方法的适配在编译时失败。方法体能否画出正确像素，还要通过真实后端的三角形自检或三角取色板验证。
 - **框架自己需要它。** 三角取色板是框架组件，不是用户组件；原先它在没有能力时静默隐藏模式，等于把一个框架特性变成后端的能力差异。
 - **调用点变简单。** 组件侧不再需要 `?: return`，也没有"取不到就不画"这条契约要解释。
 - 平台成本没有变：需要立即模式的平台本来就要写这段代码，唯一的区别是它现在是编译期要求而不是运行期可选。
@@ -35,4 +35,4 @@ fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder? 
 
 ## 后续改名（2026-10-18）
 
-本篇正文保留写作当时的类型名：`DslBackendRenderer` 现在叫 `DslRootRenderer`（同一类型，纯改名，无行为变化）；更早的 `DslBackendTriangles` 在本决定作出后即被删除，从未改名。**ADR 记录的是当时的决定，不随代码改名重写正文**；旧名只在这条注记里出现一次，用于指认。
+正文沿用决定作出时的类型名。查阅当前代码时，`DslBackendRenderer` 对应 `DslRootRenderer`。独立的 `DslBackendTriangles` 接口在三角形绘制并入渲染器时移除。
