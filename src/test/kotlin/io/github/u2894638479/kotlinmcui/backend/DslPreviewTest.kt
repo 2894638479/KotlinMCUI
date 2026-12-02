@@ -1,18 +1,27 @@
 package io.github.u2894638479.kotlinmcui.backend
 
+import io.github.u2894638479.kotlinmcui.container.DslDataStore
+import io.github.u2894638479.kotlinmcui.container.DslRoot
+import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.integration.TestRoot
 import io.github.u2894638479.kotlinmcui.integration.TestBackend
+import io.github.u2894638479.kotlinmcui.integration.TestInput
+import io.github.u2894638479.kotlinmcui.integration.TestPlatform
 import io.github.u2894638479.kotlinmcui.integration.TestRuntime
+import io.github.u2894638479.kotlinmcui.integration.TestUtils
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.io.File
+import java.util.concurrent.Executors
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -262,6 +271,48 @@ class DslPreviewTest {
     }
 
     @Test
+    fun `interactive preview creates and shows on the session thread without waiting for another frame`(): Unit = runBlocking {
+        val calls = mutableListOf<String>()
+        lateinit var root: DslRoot
+        lateinit var sessionThread: Thread
+        val factory = object : DslRootScreenFactory<Unit> {
+            override fun create(title: String, dslFunction: DslFunction): DslScreenHolder<Unit> {
+                check(root.rootUtils.isOnSessionThread)
+                val store = DslDataStore(TestPlatform, root, title, {}, dslFunction)
+                return object : DslScreenHolder<Unit> {
+                    override val screen = Unit
+                    override val dslScreen = store.dslScreen
+                    override fun show() {
+                        check(root.rootUtils.isOnSessionThread)
+                        calls += title
+                    }
+                }
+            }
+        }
+        val executor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "preview-session").also { sessionThread = it }
+        }
+        executor.asCoroutineDispatcher().use { dispatcher ->
+            val utils = object : DslRootUtils by TestUtils {
+                override val sessionDispatcher = dispatcher
+                override val isOnSessionThread get() = Thread.currentThread() === sessionThread
+            }
+            root = DslRoot(TestInput, TestBackend, factory, utils)
+            withContext(dispatcher) {
+                kotlin.context(TestBackend, Unit, Position(0.px, 0.px)) { root.component.render<Unit>() }
+            }
+            val reference = "io.github.u2894638479.kotlinmcui.test.TestColorPage"
+            withTimeout(2_000) {
+                DslPreview.run(root, reference, capture = false)
+                DslPreview.run(root, "missing.Page", capture = false)
+            }
+            assertEquals(listOf(reference, "Preview error"), calls)
+            assertNull(TestBackend.quitCode)
+            withContext(dispatcher) { root.close() }
+        }
+    }
+
+    @Test
     fun `a page with defaulted parameters resolves and is called with them`() {
         DefaultedPreviewCalls.count = null
         DefaultedPreviewCalls.name = null
@@ -372,14 +423,18 @@ class DslPreviewTest {
                 while(running.isActive) {
                     // A page may throw while rendering; the platform reports it and the session
                     // turns it into a code, so the pump itself must survive it.
-                    runCatching {
-                        kotlin.context(TestBackend,Unit,Position(0.px,0.px)) { TestRoot.render<Unit>() }
-                    }
+                    renderPreviewFrame()
                     delay(5)
                 }
+                // An interactive preview returns as soon as it is shown, before the next frame.
+                renderPreviewFrame()
             }
         } finally {
             running.join()
         }
+    }
+
+    private fun renderPreviewFrame() = runCatching {
+        kotlin.context(TestBackend,Unit,Position(0.px,0.px)) { TestRoot.render<Unit>() }
     }
 }

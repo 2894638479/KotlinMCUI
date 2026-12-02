@@ -126,15 +126,15 @@ object DslPreview {
                 return
             }
             withContext(root.rootUtils.sessionDispatcher) {
-                screens.create(reference) { Column { page.draw() }.background(Color.BLACK) }
-            }.show()
+                screens.create(reference) { Column { page.draw() }.background(Color.BLACK) }.show()
+            }
             // Count the frames from the moment the page is on screen, not from before its creation: a
             // slow build would otherwise eat the whole budget, and the capture would photograph whatever
             // screen was there before the page.
             val opened = root.state.frameIndex
             dslLogger.info("preview: opened '$reference' as ${page.describe()}")
-            while(root.state.frameIndex < opened + FRAMES) delay(FRAME_POLL_MS.milliseconds)
             if(!capture) return
+            while(root.state.frameIndex < opened + FRAMES) delay(FRAME_POLL_MS.milliseconds)
             val file = withContext(root.rootUtils.sessionDispatcher) { root.rootUtils.capture(fileNameFor(reference)) }
             if(root.state.renderFailure != null) {
                 dslLogger.error("preview: ${page.describe()} threw while rendering",root.state.renderFailure)
@@ -176,8 +176,8 @@ object DslPreview {
         }
         try {
             withContext(root.rootUtils.sessionDispatcher) {
-                screens.create("Preview error") { PreviewErrorPage(text) }
-            }.show()
+                screens.create("Preview error") { PreviewErrorPage(text) }.show()
+            }
         } catch(e: Throwable) {
             // A failing error screen must not swallow the reason it was meant to show, so this path
             // stays a plain exit.
