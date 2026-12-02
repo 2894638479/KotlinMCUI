@@ -203,9 +203,13 @@ class PropertyLifeScope internal constructor(
      * Four copies of "create it, then stamp it" is what let [dispose] lose its stamp: its entry looked
      * stale on the very next frame and a live screen had its cleanup run.
      */
-    private fun <T : TimedProperty<*>> entry(identity: DslId, create: () -> T): T {
+    private fun <T : TimedProperty<*>> entry(
+        identity: DslId,
+        existing: TimedProperty<*>? = map[identity],
+        create: () -> T,
+    ): T {
         @Suppress("UNCHECKED_CAST")
-        val stored = (map[identity] ?: create().also { map[identity] = it }) as T
+        val stored = (existing ?: create().also { map[identity] = it }) as T
         return stored.refreshed()
     }
 
@@ -231,6 +235,23 @@ class PropertyLifeScope internal constructor(
      */
     private fun <T : TimedProperty<*>> T.owning(owned: CoroutineScope): T = apply {
         if(scopePerEntry) scope = owned
+    }
+
+    private inline fun <T : TimedProperty<*>> initializeEntry(create: (CoroutineScope) -> T): T {
+        val scope = scopeForEntry(dataStore.root.rootUtils.sessionDispatcher)
+        try {
+            return create(scope).owning(scope)
+        } catch(failure: Throwable) {
+            if(scopePerEntry) {
+                // The initializer failed before an entry could take ownership of this scope.
+                try {
+                    scope.cancel()
+                } catch(cleanupFailure: Throwable) {
+                    if(cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+                }
+            }
+            throw failure
+        }
     }
 
     internal fun clearOutdated() {
@@ -338,8 +359,9 @@ class PropertyLifeScope internal constructor(
             // Only a brand-new entry can carry new information about key reuse: the diagnostic is a
             // creation-time check, never a per-frame one.
             noteDeclaration(key, init::class)
-            val scope = scopeForEntry(dataStore.root.rootUtils.sessionDispatcher)
-            TimedProperty(context(DslExecuteContext(dataStore)) { scope.init() }).owning(scope)
+            initializeEntry { scope ->
+                TimedProperty(context(DslExecuteContext(dataStore)) { scope.init() })
+            }
         }.stable()
     }
 
@@ -367,10 +389,9 @@ class PropertyLifeScope internal constructor(
      * Cache a value with an expensive computation (e.g. [String.format]).
      * For lightweight calculations, caching is not recommended.
      *
-     * A changed [cacheKey] replaces the entry. The replaced entry is cleared on its own through
-     * [TimedProperty.onClear]: in a per-entry life cycle that cancels its scope; in a together-released
-     * one the entry owns no scope, so its coroutines end with the life cycle rather than with the entry -
-     * cancelling them would cancel the siblings that share the scope.
+     * A changed [cacheKey] replaces the entry after successful initialization. [TimedProperty.onClear]
+     * then cancels the old entry's own scope, if it has one. Shared scopes are released with their
+     * life cycle.
      *
      * @param cacheKey The cache key — when this changes, the value is recomputed.
      * @param id Storage location ID, appended to the current [identity]. Uses `init::class` if `null`.
@@ -384,15 +405,12 @@ class PropertyLifeScope internal constructor(
             @Suppress("UNCHECKED_CAST")
             return (previous as CachedProperty<K, V>).refreshed().stable()
         }
-        // A changed cache key replaces the entry, so let `entry` build a new one.
-        if(previous != null) map.remove(identity)
-        // Same rules as `property`: the entry runs in the life cycle's scope, owning it only where
-        // entries die one by one; reuse is diagnosed only on creation.
-        val fresh = entry(identity) {
+        // Keep the old entry reachable until the replacement has initialized.
+        val fresh = entry(identity, existing = null) {
             noteDeclaration(key, init::class)
-            val scope = scopeForEntry(dataStore.root.rootUtils.sessionDispatcher)
-            CachedProperty(cacheKey, context(DslExecuteContext(dataStore)) { scope.init(cacheKey) })
-                .owning(scope)
+            initializeEntry { scope ->
+                CachedProperty(cacheKey, context(DslExecuteContext(dataStore)) { scope.init(cacheKey) })
+            }
         }
         previous?.onClear()
         return fresh.stable()

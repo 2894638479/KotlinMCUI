@@ -3,6 +3,7 @@ package io.github.u2894638479.kotlinmcui.prop
 import io.github.u2894638479.kotlinmcui.container.DslDataStore
 import io.github.u2894638479.kotlinmcui.container.DslRoot
 import io.github.u2894638479.kotlinmcui.container.DslScreen
+import io.github.u2894638479.kotlinmcui.context.DslExecuteContext
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.dsl.local
 import kotlin.test.assertEquals
@@ -15,11 +16,13 @@ import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.modifier.Modifier
 import io.github.u2894638479.kotlinmcui.modifier.size
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertSame
@@ -60,6 +63,45 @@ class PropertyScopeCancellationTest {
         render(screen) // frame ends -> the entry is cleared
 
         assertFalse(job.isActive, "the property's scope is cancelled with it")
+    }
+
+    @Test
+    fun `failed cache replacement keeps the previous entry and cancels the new local scope`() {
+        val root = TestRoot.newRoot()
+        var cacheKey = 0
+        var cached: StableRW<Job>? = null
+        var failedJob: Job? = null
+        val initialize: context(DslExecuteContext) CoroutineScope.(Int) -> Job = { key ->
+            val job = launch { awaitCancellation() }
+            if(key == 1) {
+                failedJob = job
+                error("cache initialization failed")
+            }
+            job
+        }
+        val screen = screenOn(root, "cached") {
+            if(cacheKey == 1) {
+                assertFailsWith<IllegalStateException> { local.cached(1, init = initialize) }
+                cached = local.cached(0, init = initialize)
+            } else {
+                cached = local.cached(cacheKey, init = initialize)
+            }
+        }
+        root.children.collect(screen)
+        render(screen)
+        val original = assertNotNull(cached)
+        assertTrue(original.value.isActive)
+
+        cacheKey = 1
+        render(screen)
+        assertSame(original, cached)
+        assertTrue(original.value.isActive)
+        assertFalse(assertNotNull(failedJob).isActive)
+
+        cacheKey = 2
+        render(screen)
+        assertFalse(original.value.isActive)
+        screen.close()
     }
 
     @Test
