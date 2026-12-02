@@ -6,6 +6,9 @@ import io.github.u2894638479.kotlinmcui.backend.dslUtilsProvider
 import io.github.u2894638479.kotlinmcui.integration.TestMetadata
 import io.github.u2894638479.kotlinmcui.integration.TestPlatform
 import io.github.u2894638479.kotlinmcui.integration.TestRuntime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.SECONDS
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -199,6 +202,30 @@ class EntryRegistryTest {
         DslEntryLoader.launch()
 
         assertEquals(afterFirst, FixtureStats.stages, "the second call must not run the hooks again")
+    }
+
+    @Test
+    fun `only one concurrent caller runs the launch stage`() {
+        DslEntryLoader.discover(Environment.CLIENT)
+        publish()
+        val ready = CountDownLatch(8)
+        val start = CountDownLatch(1)
+        val callers = Executors.newFixedThreadPool(8)
+        try {
+            val calls = List(8) {
+                callers.submit {
+                    ready.countDown()
+                    check(start.await(5, SECONDS))
+                    DslRuntime.launch()
+                }
+            }
+            assertTrue(ready.await(5, SECONDS))
+            start.countDown()
+            calls.forEach { it.get(5, SECONDS) }
+        } finally {
+            callers.shutdownNow()
+        }
+        assertEquals(1, FixtureStats.stages.count { it == "launch:page" })
     }
 
     @Test

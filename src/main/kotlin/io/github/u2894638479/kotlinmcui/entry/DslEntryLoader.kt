@@ -9,6 +9,7 @@ import io.github.u2894638479.kotlinmcui.logger.dslLogger
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.lang.reflect.Modifier
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Discovers the entry points declared by every mod and runs their two stages.
@@ -27,7 +28,7 @@ object DslEntryLoader {
     private const val REGISTRY = "META-INF/kotlinmcui/entries"
 
     private var environment = Environment.STANDALONE
-    private var launched = false
+    private val launched = AtomicBoolean()
 
     private val cache = mutableMapOf<Class<*>, DslEntryService>()
     private var snapshot: List<Pair<DslEntryService, Flags>> = emptyList()
@@ -85,7 +86,7 @@ object DslEntryLoader {
      */
     internal fun discover(environment: Environment) {
         this.environment = environment
-        launched = false
+        launched.set(false)
         failures.clear()
         cache.clear()
 
@@ -151,11 +152,10 @@ object DslEntryLoader {
             "DslEntryLoader.launch was called before the platform was published; " +
                 "game and standalone backends must call DslRuntime.start first"
         }
-        if(launched) {
+        if(!launched.compareAndSet(false, true)) {
             dslLogger.warn("DslEntryLoader.launch already ran; this call is ignored")
             return
         }
-        launched = true
         snapshot.forEach { (service, _) -> runStage(service, "launch") { it.launch() } }
     }
 

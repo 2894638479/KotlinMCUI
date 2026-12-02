@@ -2,6 +2,7 @@ package io.github.u2894638479.kotlinmcui.entry
 
 import io.github.u2894638479.kotlinmcui.context.DslContext
 import io.github.u2894638479.kotlinmcui.image.ImageHolder
+import java.util.Collections
 
 /** Shared identity for the loader fixtures; only the loading behaviour is under test. */
 internal object FixtureIdentity : DslEntryService {
@@ -16,7 +17,7 @@ internal object FixtureIdentity : DslEntryService {
  * Counters live outside the fixtures on purpose - reading an assertion must not itself load a fixture.
  */
 internal object FixtureStats {
-    val stages = mutableListOf<String>()
+    val stages = Collections.synchronizedList(mutableListOf<String>())
     var loads = 0
 }
 

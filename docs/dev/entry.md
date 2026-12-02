@@ -89,7 +89,7 @@ DslRuntime.install { Metadata }   // 内部调用 DslEntryLoader.discover(enviro
 4. 用 `isAssignableFrom` 判定 `isGui` / `isOverlay`（**不实例化**）；
 5. 最后才实例化，并调用所有通过过滤的入口的 `initialize()`。
 
-`launch()` 阶段同样只作用于这份过滤后的快照：先校验平台已发布（否则抛错），再幂等地调用每个入口的 `launch()`。第二次调用只打一条警告并返回。
+`launch()` 阶段使用同一份登记快照。通过平台发布检查后，由首个调用执行每个入口的 `launch()`；并发或重入调用只记录警告并返回。
 
 `discover` 不由后端直接调用：它由 `DslRuntime.install` 在启动时调用一次，`install` 自己保证单次。
 
