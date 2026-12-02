@@ -20,7 +20,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import kotlin.reflect.KFunction
 import kotlin.reflect.KParameter
+import kotlin.reflect.jvm.javaMethod
 import kotlin.reflect.jvm.kotlinFunction
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -300,8 +302,22 @@ object DslPreview {
 
     /** The page for [method], or `null` after recording in [refused] why it cannot be previewed. */
     private fun resolve(method: Method,receiver: Any?,refused: MutableList<String>): Page? {
-        val reason = refusalReason(method)
-        if(reason == null) return Page(method,receiver,defaultsFor(method))
+        val extras = method.parameterCount - 1
+        if(extras == 0) return Page(method,receiver,null)
+        val function = if(hasKotlinReflection) runCatching { method.kotlinFunction }.getOrNull() else null
+        val reason = when {
+            !hasKotlinReflection -> "it takes $extras parameter(s), and telling whether they all have defaults needs kotlin-reflect, which is not on the classpath"
+            function == null -> "kotlin-reflect could not read its parameters"
+            else -> refusalReason(function,extras) ?: run {
+                // Kotlin reflection maps an outer @JvmStatic bridge back to its companion declaration.
+                val declaration = function.javaMethod ?: method
+                val defaults = defaultsFor(declaration)
+                val static = Modifier.isStatic(declaration.modifiers)
+                val target = if(static) null else receiver ?: instanceOf(declaration.declaringClass)
+                if(defaults != null && (static || target != null)) return Page(method,target,defaults)
+                "its default values have no callable bridge on the declaring class"
+            }
+        }
         refused += "${method.declaringClass.name}#${method.name}(${parameterTypes(method)}) - $reason"
         return null
     }
@@ -335,19 +351,10 @@ object DslPreview {
             !Modifier.isAbstract(method.modifiers)
 
     /**
-     * Why [method] cannot be called with no arguments, or `null` when it can. Every parameter after
-     * the DSL context has to have a default value, and only Kotlin reflection can say which ones do:
-     * the synthetic `name$default` method exists as soon as one parameter is defaulted, so its
-     * presence says nothing about the others.
+     * Every parameter after the DSL context needs a default value. The synthetic `name$default`
+     * method exists as soon as one parameter is defaulted, so check every parameter separately.
      */
-    private fun refusalReason(method: Method): String? {
-        val extras = method.parameterCount - 1
-        if(extras == 0) return null
-        if(!hasKotlinReflection) {
-            return "it takes $extras parameter(s), and telling whether they all have defaults needs kotlin-reflect, which is not on the classpath"
-        }
-        val function = runCatching { method.kotlinFunction }.getOrNull()
-            ?: return "kotlin-reflect could not read its parameters"
+    private fun refusalReason(function: KFunction<*>, extras: Int): String? {
         // Context parameters have their own kind, so what is left is exactly the page's own list.
         val values = function.parameters.filter { it.kind == KParameter.Kind.VALUE }
         if(values.size != extras) {
@@ -359,21 +366,23 @@ object DslPreview {
         if(required.isNotEmpty()) {
             return required.joinToString { "parameter '${it.name}' (${it.type}) has no default value" }
         }
-        // A member function can be optional without declaring a default of its own - the default
-        // comes from the super declaration - and then this class has no `name$default` to call.
-        if(defaultsFor(method) == null) return "its default values come from a super declaration"
         return null
     }
 
     /** The `name$default` method of [method], or `null` when it takes no defaulted parameter. */
     private fun defaultsFor(method: Method): Method? = runCatching {
+        val masks = Array(maskCount(method)) { Int::class.java }
+        val receiver = if(Modifier.isStatic(method.modifiers)) emptyArray() else arrayOf(method.declaringClass)
         method.declaringClass.getDeclaredMethod(
             "${method.name}\$default",
+            *receiver,
             *method.parameterTypes,
-            Int::class.java,
+            *masks,
             Any::class.java,
         )
     }.getOrNull()
+
+    private fun maskCount(method: Method) = (method.parameterCount + Int.SIZE_BITS - 1) / Int.SIZE_BITS
 
     /** The argument passed for a parameter whose default the `name$default` mask tells Kotlin to use. */
     private fun unusedArgument(type: Class<*>): Any? = when(type) {
@@ -411,18 +420,23 @@ object DslPreview {
                 target.invoke(receiver,ctx)
                 return
             }
-            // `name$default` takes the page's parameters, then one bit per parameter saying which
-            // of them to leave alone, then the marker Kotlin passes when it has no value to pass.
-            // Those bits cover the context parameter as well, so the page's own parameters start
-            // at the second bit. Resolution has already proved that every one of them has a default,
-            // so the zero arguments below are never read.
-            val extras = method.parameterCount - 1
-            val arguments = arrayOfNulls<Any?>(method.parameterCount + 2)
-            arguments[0] = ctx
-            for(index in 1..extras) arguments[index] = unusedArgument(method.parameterTypes[index])
-            arguments[extras + 1] = ((1 shl extras) - 1) shl 1
-            arguments[extras + 2] = null
-            target.invoke(receiver,*arguments)
+            // The bridge is static and takes a member receiver as an explicit argument. The
+            // context parameter occupies bit zero of the first mask, so leave that bit clear.
+            val receiverCount = if(receiver == null) 0 else 1
+            val maskStart = receiverCount + method.parameterCount
+            val masks = maskCount(method)
+            val arguments = arrayOfNulls<Any?>(maskStart + masks + 1)
+            if(receiver != null) arguments[0] = receiver
+            arguments[receiverCount] = ctx
+            for(index in 1 until method.parameterCount) {
+                arguments[receiverCount + index] = unusedArgument(method.parameterTypes[index])
+            }
+            for(index in 0 until masks) {
+                val bits = minOf(Int.SIZE_BITS, method.parameterCount - index * Int.SIZE_BITS)
+                val mask = -1 ushr (Int.SIZE_BITS - bits)
+                arguments[maskStart + index] = if(index == 0) mask and -2 else mask
+            }
+            target.invoke(null,*arguments)
         }
 
         fun describe() = "${method.declaringClass.name}#${method.name}"

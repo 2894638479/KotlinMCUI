@@ -14,6 +14,11 @@ import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
 internal object ObjectPreviewPage {
     context(ctx: DslContext)
     fun page(): DslChild = Spacer(id = "object")
+
+    context(ctx: DslContext)
+    fun withDefault(value: Int = 12) {
+        DefaultedPreviewCalls.count = value
+    }
 }
 
 /** A page that is a member of a class a no-argument constructor can build. */
@@ -34,6 +39,12 @@ internal class StaticCompanionPreviewPage {
         @JvmStatic
         context(ctx: DslContext)
         fun page(): DslChild = Spacer(id = "static-companion")
+
+        @JvmStatic
+        context(ctx: DslContext)
+        fun withDefault(value: Int = 34) {
+            DefaultedPreviewCalls.count = value
+        }
     }
 }
 

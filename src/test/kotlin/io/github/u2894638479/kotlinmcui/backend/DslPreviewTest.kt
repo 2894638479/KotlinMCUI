@@ -331,6 +331,17 @@ class DslPreviewTest {
     }
 
     @Test
+    fun `preview supplies the receiver and defaults for an object and a static companion bridge`() {
+        for ((type, expected) in listOf(ObjectPreviewPage::class.java to 12, StaticCompanionPreviewPage::class.java to 34)) {
+            val reference = "${type.name}#withDefault"
+            DefaultedPreviewCalls.count = null
+            assertTrue(DslPreview.pageFor(reference).usesDefaults)
+            runWithFrames { DslPreview.run(TestRoot.root, reference, capture = false) }
+            assertEquals(expected, DefaultedPreviewCalls.count, reference)
+        }
+    }
+
+    @Test
     fun `a page shaped function whose extra parameter is required is not a page`() {
         val error = assertFailsWith<IllegalStateException> {
             DslPreview.pageFor("io.github.u2894638479.kotlinmcui.backend.RequiredArgPreviewPage")

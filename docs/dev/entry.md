@@ -144,4 +144,4 @@ Root 首次访问 `children` 时，如果有屏幕工厂，就调用 `create("Ds
 
 ## 反射预览
 
-宿主显式调用 `DslPreview.start(root)`，预览使用该 Root 的屏幕工厂和截图能力。`kotlinmcui.preview` 指定 DSL 函数引用。首帧后，正常页和错误页均在 Root 的调度器上创建并调用 `show()`。交互预览到此返回。`kotlinmcui.preview.capture=true` 会在打开后等待后续帧再截图，并通过公布的进程工具报告退出状态。带额外值参数的目标须全部带默认值，反射还会验证声明类实际提供可调用的 `$default`，继承的默认值标记不足以证明可调用。[预览参数决策](adr/0001-preview-parameterised-pages)
+宿主显式调用 `DslPreview.start(root)`，预览使用该 Root 的屏幕工厂和截图能力。`kotlinmcui.preview` 指定 DSL 函数引用。首帧后，正常页和错误页均在 Root 的调度器上创建并调用 `show()`。交互预览到此返回。`kotlinmcui.preview.capture=true` 会在打开后等待后续帧再截图，并通过公布的进程工具报告退出状态。带额外值参数的顶部函数和成员函数须全部带默认值，反射会确认真实声明有可调用的 `$default`，再传入接收者及适用的默认掩码。[预览参数决策](adr/0001-preview-parameterised-pages)
