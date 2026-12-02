@@ -104,6 +104,18 @@ internal object FixtureNoUi : DslEntryService by FixtureIdentity {
 
 /** The same overlay id as FixtureOverlay: declared later, so it must lose and be reported. */
 internal object FixtureOverlayDup : DslEntryOverlay, DslEntryService by FixtureIdentity {
+    override fun initialize() { FixtureStats.stages += "initialize:duplicate" }
+    override fun launch() { FixtureStats.stages += "launch:duplicate" }
+
+    context(ctx: DslContext)
+    override fun overlay() {}
+}
+
+internal object FixtureOverlayBrokenId : DslEntryOverlay, DslEntryService by FixtureIdentity {
+    override val id: String get() = error("broken fixture id")
+    override fun initialize() { FixtureStats.stages += "initialize:broken-id" }
+    override fun launch() { FixtureStats.stages += "launch:broken-id" }
+
     context(ctx: DslContext)
     override fun overlay() {}
 }

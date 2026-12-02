@@ -7,6 +7,7 @@ io.github.u2894638479.kotlinmcui.entry.FixtureThrowingConstructor client,server,
 io.github.u2894638479.kotlinmcui.entry.FixtureBrokenStaticInit client,server,standalone
 io.github.u2894638479.kotlinmcui.entry.FixtureNotAService  client,server,standalone
 io.github.u2894638479.kotlinmcui.entry.FixtureGuiClass     client,server,standalone
+io.github.u2894638479.kotlinmcui.entry.FixtureOverlayBrokenId client,server,standalone
 io.github.u2894638479.kotlinmcui.entry.FixtureOverlayTwo client,server,standalone
 io.github.u2894638479.kotlinmcui.entry.FixtureNoUi client,server,standalone
 io.github.u2894638479.kotlinmcui.entry.FixtureOverlayDup client,server,standalone

@@ -126,15 +126,16 @@ object DslEntryLoader {
 
         snapshot = loaded
         failureSnapshot = failures.values.toList()
-        collectOverlays()
-        // The overlay pass can add failures (a duplicate id), so refresh the snapshot after it.
+        registeredOverlays.clear()
+        val admitted = loaded.filter { (service, _) -> service !is DslEntryOverlay || registerOverlay(service) }
+        snapshot = admitted
         failureSnapshot = failures.values.toList()
         enabledIds.clear()
         enabledIds += readOverlayIds()
         refreshEnabledOverlays()
 
         // Stage one: every entry that made it through the filter, in declaration order.
-        loaded.forEach { (service, _) -> runStage(service, "initialize") { it.initialize() } }
+        admitted.forEach { (service, _) -> runStage(service, "initialize") { it.initialize() } }
     }
 
     /**
@@ -248,24 +249,25 @@ object DslEntryLoader {
         return merged.values.toList()
     }
 
-    private fun collectOverlays() {
-        registeredOverlays.clear()
-        snapshot.forEach { (service, flags) ->
-            if (!flags.isOverlay) return@forEach
-            val overlay = service as DslEntryOverlay
-            val first = registeredOverlays[overlay.id]
-            if (first != null) {
-                // Two mods may pick the same id ("settings" is the obvious one). Declaring first wins,
-                // because the file order is deterministic; the later one is not silently dropped - it is
-                // reported on the entry page, where its author can see it without anything crashing.
-                recordFailure(
-                    service::class.java.name, "DslEntryOverlay",
-                    "overlay id '${overlay.id}' is already used by ${first::class.java.name}",
-                )
-                return@forEach
-            }
-            registeredOverlays[overlay.id] = overlay
+    private fun registerOverlay(overlay: DslEntryOverlay): Boolean {
+        val id = try {
+            overlay.id
+        } catch(e: Throwable) {
+            val name = overlay::class.java.name
+            recordFailure(name, "DslEntryOverlay", "overlay id could not be read: ${reasonOf(e)}")
+            dslLogger.error("entry $name threw while reading its overlay id", e)
+            return false
         }
+        val first = registeredOverlays[id]
+        if(first != null) {
+            recordFailure(
+                overlay::class.java.name, "DslEntryOverlay",
+                "overlay id '$id' is already used by ${first::class.java.name}",
+            )
+            return false
+        }
+        registeredOverlays[id] = overlay
+        return true
     }
 
     private fun refreshEnabledOverlays() {
@@ -285,7 +287,7 @@ object DslEntryLoader {
         failures.putIfAbsent("$className|$hook", Failure(className, hook, reason))
     }
 
-    private fun reasonOf(e: Exception): String = when {
+    private fun reasonOf(e: Throwable): String = when {
         e is java.lang.reflect.InvocationTargetException ->
             "constructor failed: ${e.cause?.let { cause -> cause::class.simpleName } ?: "unknown"}"
         else -> e.message?.lineSequence()?.firstOrNull()?.trim()?.take(120)?.takeIf { it.isNotEmpty() }

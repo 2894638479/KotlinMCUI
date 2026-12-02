@@ -98,7 +98,7 @@ DslRuntime.install { Metadata }   // 内部调用 DslEntryLoader.discover(enviro
 `DslEntryLoader.entries` 返回的是登记结果的**快照**，调用方（列表页每帧遍历它）可以安全持有与遍历，不会因为重新 `discover` 而看到半截状态。
 
 ### 加载不出来的条目
-注册文件里列了、但用不了的条目不会静默消失。四种情形——类找不到、没实现 `DslEntryService`、构造不出来（没有可用构造器 / 没有 `INSTANCE` / 构造器或静态初始化块抛错）、以及**两个 Overlay 声明了同一个 id**（先声明者胜，后者的整条记录进失败列表）——都会在 `brokenEntries` 里留下一条 `Failure`：
+类找不到、未实现 `DslEntryService` 或构造失败的声明保留在 `brokenEntries`。加载器在构造完条目后检查 Overlay ID。读取 ID 失败或 ID 已被前一条登记时，该声明仅保留为失败条目，跳过入口阶段和正常行的控件。失败条目使用 `Failure` 表示。
 
 ```kotlin
 class Failure(val className: String, val hookName: String, val reason: String)

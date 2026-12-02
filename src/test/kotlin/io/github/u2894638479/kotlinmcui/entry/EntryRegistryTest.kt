@@ -202,6 +202,20 @@ class EntryRegistryTest {
     }
 
     @Test
+    fun `rejected overlays never enter the working entries or run stages`() {
+        DslEntryLoader.discover(Environment.CLIENT)
+        publish()
+        DslRuntime.launch()
+
+        assertTrue(DslEntryLoader.entries.any { it.first === FixtureOverlayTwo })
+        assertFalse(DslEntryLoader.entries.any { it.first === FixtureOverlayDup || it.first === FixtureOverlayBrokenId })
+        assertTrue(DslEntryLoader.brokenEntries.any {
+            it.className == FixtureOverlayBrokenId::class.java.name && "broken fixture id" in it.reason
+        })
+        assertFalse(FixtureStats.stages.any { it.endsWith(":duplicate") || it.endsWith(":broken-id") })
+    }
+
+    @Test
     fun `publishing a platform does not run the launch stage`() {
         DslEntryLoader.discover(Environment.CLIENT)
         FixtureStats.stages.clear()
