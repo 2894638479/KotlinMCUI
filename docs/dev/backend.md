@@ -152,7 +152,7 @@ UI 构建状态是线程受限的：`DslContext` 记录创建它的线程，所�
 
 根还持有 **`DslRoot.sessionScope`**：`SupervisorJob + sessionDispatcher`，**随 `root.close()` 取消**。要挂并发的协程用它，这样它不会活得比它操作的树更久。
 
-**写 `local` / `stable` 只允许发生在该根的渲染线程上；从别处改，走 `DslRoot.post`。** 那两个存储是普通映射、不是并发容器，跨线程写就是数据竞态——`post` 只是把块交给根线程，并不把错误的写法变安全。`DslRootUtils.isOnSessionThread` 回答"我是不是已经在那个线程上"，`post(block)` 已经在则**内联执行**（否则会等自己），否则投到 `sessionScope`；两条路径都**不吞异常**。跨线程投递除调度器队列外**没有顺序保证**，不要拿它和帧循环排顺序。`post` 与 `sessionScope` 都不是接口成员——接口只有后端必须提供的两个事实。
+**写 `local` / `stable` 在根的会话线程上执行。** 这两个普通映射的跨线程写入会产生竞态。从其他线程修改状态时，用 `DslRoot.post` 把操作投递给 `sessionScope`。已经在会话线程上时，`post` 按 `DslRootUtils.isOnSessionThread` 的结果内联执行。内联回调的异常传给调用者，投递回调的异常由协程处理。Root 关闭后，两条路径都跳过新回调，等待调度的工作随 `sessionScope` 取消。跨线程投递按调度器队列处理，与帧循环之间没有顺序保证。
 
 ## 写一个最小后端
 必须实现的成员分布大致是：渲染接口十余个（缩放、`renderQuad`、`renderTriangles`、原版风格的按钮/槽位/容器/提示底纹/物品/默认背景、裁剪、变换、取字体）、输入接口四个、元数据五个、平台工具四五个、根工具七八个、以及 Screen 工厂一个。

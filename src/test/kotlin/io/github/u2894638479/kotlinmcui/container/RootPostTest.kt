@@ -87,12 +87,17 @@ class RootPostTest {
     }
 
     @Test
-    fun `a post after close never runs its block`() {
+    fun `a post after close skips its block on and off the session thread`() {
         root.close()
 
         var executed = false
         root.post { executed = true }
+        executor.submit {
+            onSessionThread.set(true)
+            root.post { executed = true }
+            onSessionThread.set(false)
+        }.get()
 
-        assertFalse(executed, "a queued callback outliving its root would touch a closed tree")
+        assertFalse(executed, "neither post should touch a closed tree")
     }
 }

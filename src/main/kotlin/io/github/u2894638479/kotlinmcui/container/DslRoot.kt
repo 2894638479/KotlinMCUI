@@ -51,11 +51,12 @@ class DslRoot(
     /**
      * Run [block] on this root's thread, inline when the caller is already on it.
      *
-     * [sessionScope] is what makes it end with the root: a block queued after `close()` never runs.
+     * Posts received after [close] are skipped. Queued work is tied to [sessionScope].
      * Across threads the only ordering is the dispatcher's queue, so it is not a way to sequence work
      * against the frame loop.
      */
     fun post(block: () -> Unit) {
+        if(closed) return
         if(rootUtils.isOnSessionThread) block()
         else sessionScope.launch { block() }
     }
@@ -122,7 +123,8 @@ class DslRoot(
     val isClosed: Boolean get() = closed
 
     /**
-     * Close this root: idempotent, and from here on every way of *using* it fails loudly.
+     * Close this root. Rendering a frame, mounting or unmounting a screen, and calling [setFocus]
+     * require an open root.
      *
      * The order is **close first, then stop your own driving** - the frame loop, the executor, the
      * recorder. This door deliberately does not stop those things: they belong to the backend, which is
