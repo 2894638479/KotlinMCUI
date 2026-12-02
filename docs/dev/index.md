@@ -15,6 +15,7 @@ nav_order: 7
 | 图像资源由谁加载？调色板和十六进制输入怎样共享颜色？ | [图像](image.md) · [颜色控件](color.md) |
 | 页面是怎么被发现、打开和画出来的？ | [入口](entry.md) → [后端接口](backend.md) → [渲染](render.md) · [Fabric 实现](backend-fabric.md) |
 | 怎样核对一项修改的实际效果？ | [测试与人工提测](testing.md) |
+| 还有哪些测试、Bug 和功能需要跟进？ | [项目待办](backlog.md) |
 | 设置保存在哪里？Core 怎样发布给后端使用？ | [配置](config.md) · [发布](release.md) |
 
 ## 分层
