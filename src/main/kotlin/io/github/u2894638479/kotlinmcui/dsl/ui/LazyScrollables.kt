@@ -83,6 +83,7 @@ private fun LazyScrollable(
     val scrollerProp = scrollerProp ?: local { Scroller.empty }
     val scrollProp = scrollProp ?: local.animatable { 0.0 }
     val delegate = DslScopeImpl(identity, modifier, ctx, function)
+    val declarationColor = ctx.color
     collect(object : DslScope by delegate {
         var scroller by scrollerProp
         private var visibleChildren: List<DslComponent> = emptyList()
@@ -95,7 +96,7 @@ private fun LazyScrollable(
         }
 
         override fun build() {
-            instance.children.buildThis(ctx, function)
+            ctx.withColor(declarationColor) { instance.children.buildThis(ctx, function) }
             instance.children.forEach { it.attachInstance() }
         }
 
@@ -175,7 +176,7 @@ private fun LazyScrollable(
          * result for subsequent access.
          */
         private fun createLazyScroller(): Scroller = object : Scroller {
-            override val scale = ctx.scale
+            override val scale = delegate.scale
             override val low by instance.rect.bound(axis)::low
             override val high by instance.rect.bound(axis)::high
 

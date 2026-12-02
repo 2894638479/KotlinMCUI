@@ -9,8 +9,11 @@ import io.github.u2894638479.kotlinmcui.dsl.local
 import io.github.u2894638479.kotlinmcui.dsl.ui.Box
 import io.github.u2894638479.kotlinmcui.dsl.ui.Column
 import io.github.u2894638479.kotlinmcui.dsl.ui.LazyColumn
+import io.github.u2894638479.kotlinmcui.dsl.ui.LazyRow
 import io.github.u2894638479.kotlinmcui.dsl.ui.ScrollableColumn
+import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
 import io.github.u2894638479.kotlinmcui.dsl.ui.TextFlatten
+import io.github.u2894638479.kotlinmcui.dsl.withScale
 import io.github.u2894638479.kotlinmcui.math.align.Align
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.modifier.Modifier
@@ -19,6 +22,7 @@ import io.github.u2894638479.kotlinmcui.prop.StableRW
 import io.github.u2894638479.kotlinmcui.prop.value
 import io.github.u2894638479.kotlinmcui.scroll.ScrollConstraint
 import io.github.u2894638479.kotlinmcui.scroll.Scroller
+import io.github.u2894638479.kotlinmcui.scroll.scroll
 import io.github.u2894638479.kotlinmcui.scroll.scrollTo
 import kotlin.test.*
 import org.junit.jupiter.api.AfterEach
@@ -132,5 +136,24 @@ class DslScrollTest {
         assertEquals(0.0, low)
         assertTrue(high > low, "HIGH should scroll to the end")
         assertTrue(mid > low && mid < high, "MID should land between the two ends (low=$low mid=$mid high=$high)")
+    }
+
+    @Test
+    fun `lazy scrolling uses the scale of the list declaration`() {
+        lateinit var scrollerProp: StableRW<Scroller>
+        val screen = buildScreen {
+            withScale(3.0) {
+                scrollerProp = local { Scroller.empty }
+                LazyRow(Modifier.size(100.px, 30.px), scrollerProp, local { 0.0 }) {
+                    repeat(6) { i -> Spacer(Modifier.size(90.px, 30.px), id = i) }
+                }
+            }
+        }
+        fun firstItemLeft() = screen.children.single().children.first().rect.left
+        assertEquals(3.0, scrollerProp.value.scale)
+        val before = firstItemLeft()
+        assertEquals(0.0, scrollerProp.value.scroll(10.0))
+        TestBackend.renderFrame(screen)
+        assertEquals(before - 30.px, firstItemLeft())
     }
 }

@@ -6,6 +6,8 @@ import io.github.u2894638479.kotlinmcui.context.mixed
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.dsl.ui.Box
 import io.github.u2894638479.kotlinmcui.dsl.ui.LateBox
+import io.github.u2894638479.kotlinmcui.dsl.ui.LazyColumn
+import io.github.u2894638479.kotlinmcui.dsl.ui.LazyRow
 import io.github.u2894638479.kotlinmcui.dsl.withColor
 import io.github.u2894638479.kotlinmcui.math.Color
 import io.github.u2894638479.kotlinmcui.modifier.Modifier
@@ -53,6 +55,22 @@ class DslColorScopeTest {
             }
         }
         assertEquals(Color.GREEN, observed, "LateBox builds its content later and must keep the scope")
+    }
+
+    @Test
+    fun `withColor reaches lazy lists on both axes`() {
+        var columnColor: Color? = null
+        var rowColor: Color? = null
+        buildScreen {
+            withColor(Color.GREEN) {
+                LazyColumn { columnColor = Color.WHITE.mixed }
+            }
+            withColor(Color.RED) {
+                LazyRow { rowColor = Color.WHITE.mixed }
+            }
+        }
+        assertEquals(Color.GREEN, columnColor)
+        assertEquals(Color.RED, rowColor)
     }
 
     @Test
