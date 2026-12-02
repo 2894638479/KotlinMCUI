@@ -85,12 +85,29 @@ class ConfigTest {
 
     @Test
     fun `a save that cannot write is reported and thrown no further`() {
-        // The path is a directory, so writing the temporary file next to it must fail.
+        // Moving a regular file over a nonempty directory fails after the temporary file is written.
         val path = dir.resolve("a-directory")
+        val otherFile = dir.resolve("a-directory.tmp")
         Files.createDirectories(path)
+        path.resolve("keep").writeText("keep")
+        otherFile.writeText("other writer")
         saveConfig(path, Settings("doomed"), configFormat)
 
         assertTrue(Files.isDirectory(path), "the original directory must survive the failed save")
-        assertFalse(dir.resolve("a-directory.tmp").exists(), "a failed save must not leave a temporary file")
+        assertEquals("other writer", otherFile.readText())
+        assertEquals(2L, Files.list(dir).use { it.count() }, "only the owned temporary file may be removed")
+    }
+
+    @Test
+    fun `saving does not consume a file with the old temporary name`() {
+        val path = dir.resolve("settings.json")
+        val otherFile = dir.resolve("settings.json.tmp")
+        otherFile.writeText("other writer")
+
+        saveConfig(path, Settings("saved"), configFormat)
+
+        assertEquals("saved", loadConfig(path, configFormat) { Settings() }.name)
+        assertEquals("other writer", otherFile.readText())
+        assertEquals(2L, Files.list(dir).use { it.count() })
     }
 }

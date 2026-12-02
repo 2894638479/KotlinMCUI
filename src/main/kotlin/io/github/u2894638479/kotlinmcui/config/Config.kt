@@ -12,6 +12,8 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.util.UUID
 
 /**
  * The format the framework writes its own configuration files with: readable for
@@ -30,10 +32,15 @@ val configFormat: StringFormat = Json {
  * logged rather than thrown: saving a setting should never take the game down.
  */
 fun <T> saveConfig(path: Path, obj: T, format: StringFormat, serializer: SerializationStrategy<T>) {
-    val temp = path.resolveSibling("${path.fileName}.tmp")
+    var ownedTemp: Path? = null
     try {
         path.parent?.let { Files.createDirectories(it) }
-        Files.write(temp, format.encodeToString(serializer, obj).toByteArray(Charsets.UTF_8))
+        val bytes = format.encodeToString(serializer, obj).toByteArray(Charsets.UTF_8)
+        val temp = path.resolveSibling(".kotlinmcui-${UUID.randomUUID()}.tmp")
+        Files.newOutputStream(temp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { output ->
+            ownedTemp = temp
+            output.write(bytes)
+        }
         try {
             Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (_: AtomicMoveNotSupportedException) {
@@ -42,7 +49,7 @@ fun <T> saveConfig(path: Path, obj: T, format: StringFormat, serializer: Seriali
         }
     } catch (e: IOException) {
         // Leave no half-written file next to the target: it would look like a real one.
-        try { Files.deleteIfExists(temp) } catch (_: IOException) {}
+        try { ownedTemp?.let { Files.deleteIfExists(it) } } catch (_: IOException) {}
         dslLogger.error("failed to save config $path", e)
     }
 }
