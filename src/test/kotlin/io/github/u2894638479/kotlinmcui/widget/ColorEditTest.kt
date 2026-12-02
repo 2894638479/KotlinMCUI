@@ -4,10 +4,14 @@ import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
 import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.dsl.local
+import io.github.u2894638479.kotlinmcui.dsl.ui.Column
+import io.github.u2894638479.kotlinmcui.dsl.ui.EditableText
 import io.github.u2894638479.kotlinmcui.dsl.ui.Slider
+import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
 import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.integration.TestBackend
+import io.github.u2894638479.kotlinmcui.integration.TestRoot
 import io.github.u2894638479.kotlinmcui.integration.TestRuntime
 import io.github.u2894638479.kotlinmcui.math.Axis
 import io.github.u2894638479.kotlinmcui.math.Color
@@ -110,6 +114,37 @@ class ColorEditTest {
         assertNull(parseColorHex("#ff800"),"five digits are not a colour")
         assertNull(parseColorHex("#gggggg"))
         assertNull(parseColorHex(""))
+    }
+
+    @Test
+    fun `hex edit reaches the current colour property before focus leaves the field`() {
+        val (initial, initialValue) = colorProp(Color.RED)
+        val (replacement, replacementValue) = colorProp(Color.BLUE)
+        var prop = initial
+        val screen = buildScreen {
+            Column {
+                Colors.ColorText(prop, id = "hex")
+                EditableText(id = "next")
+            }
+        }
+        prop = replacement
+        TestBackend.renderFrame(screen)
+        val column = screen.children.single()
+        val mounted = TestRoot.children.collect(screen)
+        try {
+            TestRoot.setFocus(column.children[0].identity)
+            context(KeyModifiers(ctrl = true)) { assertTrue(TestRoot.keyDown(Key.A, 0)) }
+            "0f0".forEach { assertTrue(TestRoot.instance.charTyped(it)) }
+            assertEquals(Color.GREEN, replacementValue(), "the edit updates the colour during input")
+            context(KeyModifiers()) { assertTrue(TestRoot.keyDown(Key.TAB, 0)) }
+            assertEquals(column.children[1].identity, TestRoot.focused)
+        } finally {
+            TestRoot.setFocus(null)
+            TestRoot.children.remove(mounted)
+        }
+        TestBackend.renderFrame(screen)
+        assertEquals(Color.RED, initialValue(), "the editor no longer writes to the first binding")
+        assertEquals(Color.GREEN, replacementValue(), "losing focus cannot discard the colour")
     }
 
     @Test

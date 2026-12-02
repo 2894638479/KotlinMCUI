@@ -492,10 +492,23 @@ object Colors {
         modifier: Modifier = Modifier,
         id: Any,
     ): DslChild {
-        val text = local(newChildId(id)) { formatColorHex(prop.value) }
+        val text by local(newChildId(id)) {
+            object : StableRW<String> {
+                var target = prop
+                var draft = formatColorHex(prop.value)
+
+                override fun getValue() = draft
+
+                override fun setValue(value: String) {
+                    if (value == draft) return
+                    draft = value
+                    parseColorHex(value)?.let { target.value = it }
+                }
+            }
+        }
+        text.target = prop
         val field = EditableText(modifier,text,id = newChildId(id))
-        if(field.currentComponent().isFocused) parseColorHex(text.value)?.let { prop.value = it }
-        else text.value = formatColorHex(prop.value)
+        if (!field.currentComponent().isFocused) text.draft = formatColorHex(prop.value)
         return field.editBoxBackground()
     }
 
