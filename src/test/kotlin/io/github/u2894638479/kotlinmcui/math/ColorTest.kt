@@ -342,6 +342,7 @@ class ColorTest {
         assertEquals(Color(128, 128, 128, 255), Color.WHITE.change(a = 128).over(Color.BLACK))
         // over a transparent destination the source keeps its own alpha
         assertEquals(Color(255, 255, 255, 128), Color.WHITE.change(a = 128).over(Color.TRANSPARENT_BLACK))
+        assertEquals(Color(64, 64, 64, 1), Color(64, 64, 64, 1).over(Color(64, 64, 64, 1)))
     }
 
     private val Color.maxByte: Int get() = maxOf(rInt, gInt, bInt)

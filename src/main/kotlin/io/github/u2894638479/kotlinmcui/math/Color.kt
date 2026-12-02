@@ -125,12 +125,12 @@ value class Color(val rgbaInt:Int): Interpolatable<Color> {
      * and un-premultiplied. Two fully transparent colours stay transparent.
      */
     fun over(other: Color): Color {
-        val srcA = aInt
-        val dstA = other.aInt
-        val outA = srcA + dstA * (255 - srcA) / 255
-        if (outA == 0) return TRANSPARENT_BLACK
-        fun channel(src: Int, dst: Int) = (src * srcA + dst * dstA * (255 - srcA) / 255) / outA
-        return Color(channel(rInt,other.rInt), channel(gInt,other.gInt), channel(bInt,other.bInt), outA)
+        val sourceWeight = aInt * 255
+        val destinationWeight = other.aInt * (255 - aInt)
+        val weight = sourceWeight + destinationWeight
+        if (weight == 0) return TRANSPARENT_BLACK
+        fun channel(src: Int, dst: Int) = (src * sourceWeight + dst * destinationWeight) / weight
+        return Color(channel(rInt,other.rInt), channel(gInt,other.gInt), channel(bInt,other.bInt), weight / 255)
     }
 
 
