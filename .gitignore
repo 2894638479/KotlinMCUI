@@ -45,3 +45,5 @@ replay_*.log
 # scratch documents
 /temp/
 /docs/temp/
+
+/AGENTS.md
