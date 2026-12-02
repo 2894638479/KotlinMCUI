@@ -72,4 +72,47 @@ class DslEditBoxTest {
         assertNotNull(box.preeditArea)
         assertEquals("abcd", text())
     }
+
+    @Test
+    fun `left and right collapse a selection to its respective end`() {
+        val (prop, text) = editable("abcd")
+        val screen = buildScreen { EditableText(stringProp = prop, id = "box") }
+        val box = screen.children.single()
+        TestRoot.setFocus(box.identity, FocusSource.KEYBOARD)
+
+        context(KeyModifiers(ctrl = true)) { assertTrue(box.keyDown(Key.A, 0)) }
+        context(KeyModifiers()) { assertTrue(box.keyDown(Key.LEFT, 0)) }
+        assertTrue(box.charTyped('!'))
+        assertEquals("!abcd", text())
+
+        prop.setValue("abcd")
+        context(KeyModifiers()) { assertTrue(box.keyDown(Key.END, 0)) }
+        context(KeyModifiers(shift = true)) { repeat(2) { assertTrue(box.keyDown(Key.LEFT, 0)) } }
+        context(KeyModifiers()) { assertTrue(box.keyDown(Key.RIGHT, 0)) }
+        assertTrue(box.charTyped('!'))
+        assertEquals("abcd!", text())
+    }
+
+    @Test
+    fun `line navigation consumes only a caret or anchor change`() {
+        val (prop, _) = editable("abc")
+        val screen = buildScreen { EditableText(stringProp = prop, id = "box") }
+        val box = screen.children.single()
+        TestRoot.setFocus(box.identity, FocusSource.KEYBOARD)
+
+        context(KeyModifiers()) {
+            assertFalse(box.keyDown(Key.END, 0))
+            assertFalse(box.keyDown(Key.DOWN, 0))
+            assertTrue(box.keyDown(Key.HOME, 0))
+            assertFalse(box.keyDown(Key.UP, 0))
+        }
+        context(KeyModifiers(shift = true)) {
+            assertTrue(box.keyDown(Key.HOME, 0), "the first press creates the anchor")
+            assertFalse(box.keyDown(Key.HOME, 0), "the second press changes neither value")
+        }
+        context(KeyModifiers()) {
+            assertTrue(box.keyDown(Key.HOME, 0), "releasing Shift clears the anchor on movement")
+            assertFalse(box.keyDown(Key.HOME, 0))
+        }
+    }
 }

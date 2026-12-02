@@ -247,15 +247,18 @@ fun EditableText(
                 } else editable.cursor2 = null
             }
 
-            /** Returns true if the cursor position changed. */
+            private inline fun moveCursor(update: () -> Unit): Boolean {
+                val cursor = editable.cursor
+                val anchor = editable.cursor2
+                update()
+                return cursor != editable.cursor || anchor != editable.cursor2
+            }
+
             context(eventModifier: KeyModifiers)
-            private fun moveCursorHorizontal(delta: Int): Boolean {
-                val origCursor = editable.cursor
-                val origCursor2 = editable.cursor2
-                checkCursor2()
+            private fun moveCursorHorizontal(delta: Int) = moveCursor {
                 if (eventModifier.shift) {
-                    if (editable.cursor2 == null) editable.cursor2 = editable.cursor
-                    editable.cursor = min(editable.maxCursor, max(0, editable.cursor + delta))
+                    checkCursor2()
+                    editable.cursor = (editable.cursor + delta).coerceIn(0, editable.maxCursor)
                 } else {
                     editable.cursor = if (delta < 0)
                         min(editable.cursor, editable.cursor2 ?: max(0, editable.cursor + delta))
@@ -263,34 +266,24 @@ fun EditableText(
                         max(editable.cursor, editable.cursor2 ?: min(editable.maxCursor, editable.cursor + delta))
                     editable.cursor2 = null
                 }
-                return origCursor != editable.cursor || origCursor2 != editable.cursor2
             }
 
-            /** Returns true if the cursor line changed. */
             context(eventModifier: KeyModifiers)
-            private fun moveCursorVertical(delta: Int): Boolean {
-                val origPos = cursorPos
+            private fun moveCursorVertical(delta: Int) = moveCursor {
                 checkCursor2()
                 cursorPos = cursorPos?.let { CursorPos(it.line + delta, it.index) }
-                return cursorPos != origPos
             }
 
-            /** Returns true if the cursor position changed. */
             context(eventModifier: KeyModifiers)
-            private fun moveCursorToLineStart(): Boolean {
-                val origPos = cursorPos
+            private fun moveCursorToLineStart() = moveCursor {
                 checkCursor2()
                 cursorPos = cursorPos?.let { CursorPos(it.line, 0) }
-                return cursorPos != origPos
             }
 
-            /** Returns true if the cursor position changed. */
             context(eventModifier: KeyModifiers)
-            private fun moveCursorToLineEnd(): Boolean {
-                val origPos = cursorPos
+            private fun moveCursorToLineEnd() = moveCursor {
                 checkCursor2()
                 cursorPos = cursorPos?.let { CursorPos(it.line, Int.MAX_VALUE) }
-                return cursorPos != origPos
             }
 
             // ── Mouse ───────────────────────────────────────────────────
