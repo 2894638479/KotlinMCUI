@@ -148,8 +148,12 @@ class DslRoot(
         val factory = screenFactory
         require(factory != null) { "this root cannot hold screens: it was built without a screen factory" }
         DslChild.Group().also {
-            it.collect(factory.create("Dsl Overlay") { DslEntryLoader.overlays() }.dslScreen)
+            it.collectMounted(factory.create("Dsl Overlay") { DslEntryLoader.overlays() }.dslScreen)
         }
+    }
+
+    private fun DslChild.Group.collectMounted(child: DslComponent) = collect(child).also {
+        (child as? DslScreen)?.dataStore?.rootState = state
     }
 
     /**
@@ -171,8 +175,8 @@ class DslRoot(
      */
     val children: DslChild.Group by lazy {
         object : DslChild.Group, List<DslComponent> by rawChildren {
-            override fun collect(child: DslComponent) = checkOpen("mounting a screen").let { rawChildren.collect(child) }.also {
-                (child as? DslScreen)?.let { screen -> screen.dataStore.rootState = state }
+            override fun collect(child: DslComponent) = checkOpen("mounting a screen").let {
+                rawChildren.collectMounted(child)
             }
 
             override fun collectAll(list: List<DslComponent>) {

@@ -41,6 +41,7 @@ class DslMountPathTest {
     fun `the overlay screen is the root's first child`() {
         val overlay = assertIs<DslScreen>(TestRoot.children.firstOrNull(), "the root starts with the overlay screen")
         assertEquals("Dsl Overlay", overlay.dataStore.title)
+        assertSame(TestRoot.root.state, overlay.dataStore.rootState)
 
         // A mounted page lands after the overlay, which is the index the debug overlay reads.
         val holder = TestBackend.create("page") { Spacer(Modifier.size(10.px, 10.px), "spacer") }

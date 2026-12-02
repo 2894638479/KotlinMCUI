@@ -111,7 +111,7 @@ showScreen(title) { /* DSL */ }
 root.screenFactory.create(title) { /* DSL */ }.show()
 ```
 
-`create()` 构造 `DslDataStore(utils, root, …)`，其中又构造 `DslScreen`。**`create()` 必须无副作用**：根会惰性地调用一次 `create("Dsl Overlay") { ... }` 来建立 Overlay 层，并且**只取其中的 `dslScreen`、从不 `show()`**。如果 `create()` 顺手做了注册、着色器初始化之类的可见副作用，就会在无人察觉的情况下被执行一次。
+`create()` 构造 `DslDataStore(utils, root, …)`，其中又构造 `DslScreen`。根惰性调用一次 `create("Dsl Overlay") { ... }`，取得 `dslScreen` 后直接挂载，挂载时写入与普通 Screen 相同的焦点和悬停状态引用。初始化时只取 `dslScreen`，所以 `create()` 须把注册、着色器初始化等可见副作用留到宿主管理的后续阶段。
 
 每帧后端要做两件事：
 
