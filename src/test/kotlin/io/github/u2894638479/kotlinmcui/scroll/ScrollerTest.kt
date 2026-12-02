@@ -59,6 +59,27 @@ class ScrollerTest {
     }
 
     @Test
+    fun `scrolling to an earlier item uses that items size rather than the anchor size`() {
+        val items = listOf(item(40.px, 0), item(20.px, 1), item(80.px, 2), item(40.px, 3))
+        fun scroller() = scrollerOf(items, high = 30.px, offset = 60.0, rawScroll = 65.0, scroll = 65.0, scrollIndex = 2)
+
+        val keepIn = scroller()
+        keepIn.scrollTo(1, ScrollConstraint.KeepIn(0.px))
+        assertEquals(40.0, keepIn.rawScroll)
+        assertContains(keepIn.updateIndex(), 1)
+
+        val keepInRatio = scroller()
+        keepInRatio.scrollTo(1, ScrollConstraint.KeepInRatio(0.1))
+        assertEquals(37.0, keepInRatio.rawScroll)
+        assertContains(keepInRatio.updateIndex(), 1)
+
+        val align = scroller()
+        align.scrollTo(1, Align.LOW)
+        assertEquals(40.0, align.rawScroll)
+        assertContains(align.updateIndex(), 1)
+    }
+
+    @Test
     fun `updateIndex returns visible range`() {
         val s = scrollerOf(
             items = listOf(item(10.px, 1), item(20.px, 2), item(30.px, 3), item(40.px, 4)),

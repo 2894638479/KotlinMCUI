@@ -20,7 +20,6 @@ import io.github.u2894638479.kotlinmcui.prop.StableRW
 import io.github.u2894638479.kotlinmcui.prop.getValue
 import io.github.u2894638479.kotlinmcui.prop.setValue
 import kotlin.collections.sumOf
-import kotlin.math.sign
 
 // ── Interface ────────────────────────────────────────────────────────────────
 
@@ -256,15 +255,7 @@ fun Scroller.scrollTo(align: Align) {
  */
 fun Scroller.scrollTo(index: Int, align: Align) {
     if (index !in items.indices) return
-
-    var idx = scrollIndex
-    var off = offset
-    while (idx != index) {
-        val step = (index - idx).sign
-        off += step * items[idx].size.unscaled
-        idx += step
-    }
-    rawScroll = off
+    rawScroll = itemStart(index)
 
     when (align) {
         Align.LOW -> {}
@@ -278,6 +269,20 @@ fun Scroller.scrollTo(index: Int, align: Align) {
         }
     }
     updateScroll()
+}
+
+private fun Scroller.itemStart(index: Int): Double {
+    var current = scrollIndex
+    var start = offset
+    while (current > index) {
+        current--
+        start -= items[current].size.unscaled
+    }
+    while (current < index) {
+        start += items[current].size.unscaled
+        current++
+    }
+    return start
 }
 
 /**
@@ -305,14 +310,7 @@ fun Scroller.scrollTo(index: Int, constraint: ScrollConstraint) {
                 is ScrollConstraint.KeepIn -> constraint.padding.unscaled
                 is ScrollConstraint.KeepInRatio -> viewport * constraint.ratio
             }
-            var itemOffset = offset
-            var i = scrollIndex
-            while (i != index) {
-                val step = (index - i).sign
-                itemOffset += step * items[i].size.unscaled
-                i += step
-            }
-            val itemTop = itemOffset
+            val itemTop = itemStart(index)
             val itemBottom = itemTop + items[index].size.unscaled
             val rs = rawScroll
             if (itemTop >= rs + pad && itemBottom <= rs + viewport - pad) return
