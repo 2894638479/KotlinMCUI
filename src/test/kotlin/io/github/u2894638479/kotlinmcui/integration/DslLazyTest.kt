@@ -1,12 +1,15 @@
 package io.github.u2894638479.kotlinmcui.integration
 
 import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
+import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.dsl.*
 import io.github.u2894638479.kotlinmcui.dsl.ui.*
 import io.github.u2894638479.kotlinmcui.math.Measure
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.modifier.Modifier
+import io.github.u2894638479.kotlinmcui.modifier.height
+import io.github.u2894638479.kotlinmcui.modifier.padding
 import io.github.u2894638479.kotlinmcui.modifier.size
 import io.github.u2894638479.kotlinmcui.modifier.width
 import io.github.u2894638479.kotlinmcui.prop.StableRW
@@ -53,6 +56,45 @@ class DslLazyTest {
             }
         }
         assertTrue(screen.children.isNotEmpty())
+    }
+
+    @Test
+    fun `loading a lazy item lays out only that item on the cross axis`() {
+        val columnLayouts = mutableListOf<Int>()
+        val rowLayouts = mutableListOf<Int>()
+        lateinit var columnScroll: StableRW<Scroller>
+        lateinit var rowScroll: StableRW<Scroller>
+        val screen = buildScreen {
+            Column {
+                columnScroll = local { Scroller.empty }
+                rowScroll = local { Scroller.empty }
+                LazyColumn(Modifier.size(80.px, 80.px), columnScroll) {
+                    val padded = Modifier.height(20.px).padding(left = 4.px, right = 11.px)
+                    for (i in 0..9) Spacer(padded, id = i).change { child ->
+                        object : DslComponent by child {
+                            override fun layoutHorizontal() { columnLayouts += i }
+                        }
+                    }
+                }
+                LazyRow(Modifier.size(80.px, 80.px), rowScroll) {
+                    for (i in 0..9) Spacer(Modifier.size(20.px, 20.px), id = i).change { child ->
+                        object : DslComponent by child {
+                            override fun layoutVertical() { rowLayouts += i }
+                        }
+                    }
+                }
+            }
+        }
+        columnLayouts.clear()
+        rowLayouts.clear()
+        assertEquals(20.px, columnScroll.getValue().items[9].size)
+        assertEquals(20.px, rowScroll.getValue().items[9].size)
+        assertEquals(listOf(9), columnLayouts)
+        assertEquals(listOf(9), rowLayouts)
+        val column = screen.children.single().children[0]
+        val item = column.children[9]
+        assertEquals(4.px, item.rect.left - column.rect.left)
+        assertEquals(11.px, column.rect.right - item.rect.right)
     }
 
     @Test

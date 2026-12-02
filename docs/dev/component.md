@@ -85,7 +85,7 @@ fun DslChild.background(color: Color? = null) = change {
 `clickable(enabled = false)` 让原节点直接留在槽中。启用时先让内层处理，只有左键在矩形内且内层未消费时才播放音效、执行回调并消费按下。已聚焦时也可由 Enter 激活。
 
 ## 生命周期
-宿主写入 `root.rect`，以渲染器、绘制参数和鼠标位置作为上下文调用 `root.component.render()`。稳定的 `DslRootComponent` 推进根帧号，把视口复制到各挂载子节点，再逆序为各 Screen 执行以下步骤。
+宿主写入 `root.rect`，以渲染器、绘制参数和鼠标位置作为上下文调用 `root.component.render()`。稳定的 `DslRootComponent` 推进根帧号，把视口复制到各挂载子节点，再逆序调用各 Screen 的 `render()`。每个 Screen 在这个入口内驱动自己的内容节点。对内容节点的约定依次为
 
 1. `build()`：执行 body，产出子节点，然后递归 `build()` 子节点；
 2. `layoutHorizontal()`：父节点在自己可用区间内摆放子节点，然后递归；
@@ -94,7 +94,7 @@ fun DslChild.background(color: Color? = null) = change {
 
 普通主树先整体做横向布局，再做纵向布局，文本换行因此可以使用已分配宽度。`DslScreen.build` 先替换主子组和 Overlay 组，主树布局后再分批构建 Overlay，末尾加入内建 Tooltip 和 IME 浮层。候选内容没有单独的提交或恢复阶段，构建失败可能留下部分新子组。Screen 级帧末清扫见[身份与属性](identity)。
 
-`LateBox` 在第一次纵向布局运行内容块，同一帧后续纵向调用直接返回。旧 `LazyColumn` 和 `LazyRow` 在容器构建时声明并挂接直接子节点，`LazyScrollable.loadItem` 再按 Scroller 的测量需求构建条目子树。绘制只遍历布局选出的 `visibleChildren`；默认的 `DslScope` 事件、查询和导航仍以 `children` 为入口。因此离屏项可能有可导航的身份或被测量，但不会走绘制路径。
+`LateBox` 在第一次纵向布局运行内容块，同一帧后续纵向调用直接返回。`LazyColumn` 和 `LazyRow` 在容器构建时声明并挂接直接子节点，`LazyScrollable.loadItem` 再按 Scroller 的测量需求构建条目子树。绘制只遍历布局选出的 `visibleChildren`，默认的 `DslScope` 事件、查询和导航仍以 `children` 为入口。惰性列表与节点阶段规范的差异见[布局顺序](layout.md#布局顺序)。
 
 ### 事件路由
 `DslScope` 是"容器 + 事件路由器"的默认实现。它的策略是：

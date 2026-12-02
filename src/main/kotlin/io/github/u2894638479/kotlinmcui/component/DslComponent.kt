@@ -36,17 +36,15 @@ interface DslComponent: DslComponentNavigator, DslComponentAlign, DslComponentEv
      */
     val dataStore: DslDataStore? get() = null
 
-    /** Build children and initialise state. Called once before layout. */
+    /** Build children and initialise state before laying out this content node. */
     fun build() {}
 
     /**
      * Perform horizontal layout for this component and its children.
      *
-     * ### Layout order
-     * The framework always runs all horizontal layout first, then all vertical
-     * layout. This fixed order allows a component's vertical layout to depend
-     * on its children's horizontal layout results (e.g. text wrapping needs to
-     * know the available width before computing line heights).
+     * Containers must drive each content node in order: [build], [layoutHorizontal],
+     * [layoutVertical], then [render] if drawn. A deferred child can begin later
+     * than its parent. Vertical measurement may rely on the assigned width.
      */
     fun layoutHorizontal() {}
 

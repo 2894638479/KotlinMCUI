@@ -178,10 +178,12 @@ autoSize(default) = if (size.isAutoMin) minSize.ifNan { 0.px }
 `Modifier.align { }` 的块以 `Alignment` 为接收者，返回新的 `Alignment`。额外的 `DslPreventContext` 是带 DSL marker 的上下文参数，用于限制块内的外层 DSL 调用。
 
 ## 布局顺序
-`DslScreen.buildMainTree` 在普通主树上先调用 `layoutHorizontal()`，再调用 `layoutVertical()`。新产生的 Overlay 在后续批次里各自完成两轴布局。
+**同一个内容节点的调用顺序固定为 `build() → layoutHorizontal() → layoutVertical() → render()`。** 容器开始布置子节点之前，子节点应已构建。纵向测量可以依赖横排给出的宽度，例如 `TextAutoFold` 按这个宽度折行并计算高度。绘制读取两轴完成后的几何。仅测量或被裁掉的节点可以跳过绘制。
 
-这不是实现细节而是语义保证：`TextAutoFold` 需要先知道可用宽度，才能折行、才能算出所需高度。如果纵向先做，文本的 `outerMinHeight` 就无法计算。
+顺序以节点为单位。Root 逐个驱动 Screen，每个 Screen 在自己的 `render()` 入口内准备内容再绘制。普通主树先递归构建，再整树横排、纵排。普通 Overlay 分批处理，Tooltip 和 IME 浮层在主树布局后创建，各自按相同顺序准备子树。
 
-`LateBox` 把子节点构建推迟到纵向布局阶段，因此不能根据这批子节点反推先前分配给自己的宽度。同一帧再次进入该实例的纵向布局会直接返回。惰性列表也有自己的按需构建时机，见[滚动](scroll.md)。
+`LateBox` 可以等到自身纵排得到可用矩形，再创建子项并依次对子项执行构建、横排、纵排。子项遵守上述顺序，父级此前分配给 `LateBox` 的宽度也已经确定。
+
+**惰性列表仍有两处偏离。** `LazyColumn` 的横排会遍历尚未构建的直接子项。`LazyRow` 在横排期间按需构建子项，并先调用子项的纵排来测宽；后续正常纵排还会遍历离屏项。滚动或定位时读取未缓存条目也会触发构建和交叉轴布局。编写新容器时应遵守节点顺序，避免依赖这两种提前布局行为。[惰性列表的测量时机](scroll.md#惰性)
 
 普通容器的 `DslScopeImpl.layoutHorizontal` 先收集水平适配器，让 `Aligner` 把子节点摆进父内容区间，再递归安排子节点的水平布局。纵向沿同样的父到子顺序使用垂直适配器。测量可读取子树的最小尺寸，实际位置由父容器写回。

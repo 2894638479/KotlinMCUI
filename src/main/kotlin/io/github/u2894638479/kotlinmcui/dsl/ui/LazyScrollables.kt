@@ -12,7 +12,6 @@ import io.github.u2894638479.kotlinmcui.context.scaled
 import io.github.u2894638479.kotlinmcui.dsl.*
 import io.github.u2894638479.kotlinmcui.dsl.decorator.scissor
 import io.github.u2894638479.kotlinmcui.math.Axis
-import io.github.u2894638479.kotlinmcui.math.Measure
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.math.align.Align
@@ -198,13 +197,11 @@ private fun LazyScrollable(
 
         private fun loadItem(index: Int): Scroller.Item {
             val child = children[index]
-            val size: Measure = child.run {
-                build()
-                val crossAxis = if (axis == Axis.Vertical) Axis.Horizontal else Axis.Vertical
-                Aligner.simplePlace.align(rect.bound(crossAxis), listOf(alignable(crossAxis)))
-                layoutAxis(crossAxis)
-                outerMinSize(axis)
-            }
+            child.build()
+            val crossAxis = if (axis == Axis.Vertical) Axis.Horizontal else Axis.Vertical
+            Aligner.simplePlace.align(instance.rect.bound(crossAxis), listOf(child.alignable(crossAxis)))
+            if (crossAxis == Axis.Horizontal) child.layoutHorizontal() else child.layoutVertical()
+            val size = child.outerMinSize(axis)
             return object : Scroller.Item {
                 override val identity get() = child.identity
                 override val size = size
