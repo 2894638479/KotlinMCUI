@@ -541,7 +541,7 @@ object Colors {
                     ColorPicker.Triangle -> ColorTriangle(prop,Modifier.size(80.scaled,80.scaled),newChildId(id))
                 }
                 // The palettes only move saturation and value, so the hue needs its own handle.
-                ColorHue(prop,Modifier.size(14.scaled,80.scaled),Axis.Vertical,newChildId(id))
+                ColorHue(prop,Modifier.size(14.scaled,80.scaled),Axis.Vertical,id = "hue")
                 Column(Modifier.padding(2.scaled)) {
                     Editors.EnumButton(
                         mode,
@@ -549,7 +549,7 @@ object Colors {
                         { translate("kotlinmcui.widget.color.${it.name.lowercase()}") },
                         newChildId(id),
                     )
-                    channelSlider(ADouble,prop,Axis.Horizontal,Modifier.width(60.scaled),newChildId(id),label = true)
+                    channelSlider(ADouble,prop,Axis.Horizontal,Modifier.width(60.scaled),id = "alpha",label = true)
                 }
             }
             val scrollerProp = local(newChildId(id)) { Scroller.empty }

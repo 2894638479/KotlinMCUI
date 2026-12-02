@@ -1,6 +1,8 @@
 package io.github.u2894638479.kotlinmcui.widget
 
 import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
+import io.github.u2894638479.kotlinmcui.component.isFocused
+import io.github.u2894638479.kotlinmcui.component.isHighlighted
 import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.dsl.local
@@ -145,6 +147,39 @@ class ColorEditTest {
         TestBackend.renderFrame(screen)
         assertEquals(Color.RED, initialValue(), "the editor no longer writes to the first binding")
         assertEquals(Color.GREEN, replacementValue(), "losing focus cannot discard the colour")
+    }
+
+    @Test
+    fun `tab focuses and highlights the picker and alpha slider separately`() {
+        val (prop, _) = colorProp(Color.RED)
+        val screen = buildScreen { Colors.ColorEdit(prop, id = "editor") }
+        val editor = screen.children.single()
+        val hex = editor.children[0].children[1]
+        val paletteRow = editor.children[1]
+        val (picker, alpha) = paletteRow.children[2].children
+        val mounted = TestRoot.children.collect(screen)
+        try {
+            TestRoot.setFocus(null)
+            TestRoot.hovered = null
+            context(KeyModifiers()) {
+                assertTrue(TestRoot.keyDown(Key.TAB, 0))
+                assertEquals(hex.identity, TestRoot.focused)
+                assertTrue(TestRoot.keyDown(Key.TAB, 0))
+                assertTrue(picker.isFocused)
+                assertTrue(picker.isHighlighted)
+                assertFalse(alpha.isFocused)
+                assertFalse(alpha.isHighlighted)
+                assertTrue(TestRoot.keyDown(Key.TAB, 0))
+                assertFalse(picker.isFocused)
+                assertFalse(picker.isHighlighted)
+                assertTrue(alpha.isFocused)
+                assertTrue(alpha.isHighlighted)
+            }
+            assertNotEquals(paletteRow.children[0].identity, paletteRow.children[1].identity)
+        } finally {
+            TestRoot.setFocus(null)
+            TestRoot.children.remove(mounted)
+        }
     }
 
     @Test
