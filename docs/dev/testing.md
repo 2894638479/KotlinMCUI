@@ -26,6 +26,10 @@ parent: Dev
 
 Minecraft 开发客户端可以设置 JVM 属性 `-Dkotlinmcui.preview=io.github.u2894638479.kotlinmcui.test.TestPage` 直接打开内置测试页。手测时保持 `kotlinmcui.preview.capture` 关闭，窗口会留给操作者。核对 Core 和后端的实际提交以及载入的 jar。同一发行版本号可能对应不同的本地构建。
 
+Minecraft 人工验收默认用 PortableMC 启动普通游戏实例。把固定的 Core、可分发的后端 JAR（Fabric 用 `remapJar` 产物）和声明的依赖装进实例的 `mods/`，不从 Gradle 开发类路径加载。开发环境留给排查，不要求开发者把同一功能测两遍。
+
+本机的批次文件放在 Core 仓库根目录下被 Git 忽略的 `.manual-tests/batches/<批次>/`。PortableMC 4.x 的 `--main-dir` 指向各批共用的测试缓存（版本、资源、库），`--work-dir` 指向该批目录（模组、设置、日志等）。同一候选反复启动时复用工作目录；尚待验收的批次不替换其模组。队列只链接启动入口，不存放游戏文件。检验下载页或依赖安装说明时，从没有预装模组的工作目录走一遍；不必清空游戏缓存。
+
 开发者已在 Core `f8d1a91` 与 Fabric 1.20.1 后端 `a7a7fa2` 的组合上确认以下操作正常：
 
 - 在文字、图像、容器页之间切换并移动鼠标，页面和悬停提示正常显示。
