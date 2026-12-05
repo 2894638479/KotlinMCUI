@@ -1,6 +1,8 @@
 package io.github.u2894638479.kotlinmcui.prop
 
 import io.github.u2894638479.kotlinmcui.container.DslRoot
+import io.github.u2894638479.kotlinmcui.container.DslScreen
+import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.dsl.stable
 import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
 import io.github.u2894638479.kotlinmcui.identity.DslId
@@ -24,23 +26,23 @@ import kotlin.test.assertTrue
  */
 class PropertyKeyTest {
 
-    private fun render(root: DslRoot, screen: io.github.u2894638479.kotlinmcui.container.DslScreen) =
+    private fun render(screen: DslScreen) =
         kotlin.context(TestBackend, Unit, Position(0.px, 0.px)) { screen.render<Unit>() }
 
-    private fun pageWith(tag: String, body: io.github.u2894638479.kotlinmcui.dsl.DslFunction) =
-        TestBackend.create(tag, body).dslScreen
+    private fun pageWith(root: DslRoot, tag: String, body: DslFunction) =
+        checkNotNull(root.screenFactory).create(tag, body).dslScreen
 
     @Test
     fun `two declaration sites using one key are recorded`() {
         val root = TestRoot.newRoot()
-        val screen = pageWith("dup") {
+        val screen = pageWith(root, "dup") {
             // Two distinct lambdas -> two distinct declaration sites, one key.
             val first = stable.property(key = "shared") { 1 }
             val second = stable.property(key = "shared") { "two".length }
             Spacer(Modifier.size((first.value + second.value).px, 10.px), "spacer")
         }
         root.children.collect(screen)
-        render(root, screen)
+        render(screen)
 
         val recorded = screen.dataStore.stableLifeScope.reusedKeys
         assertEquals(1, recorded.size, "one key claimed by two sites must be recorded exactly once")
@@ -50,13 +52,13 @@ class PropertyKeyTest {
     @Test
     fun `one declaration site using the same key every frame is not recorded`() {
         val root = TestRoot.newRoot()
-        val screen = pageWith("single") {
+        val screen = pageWith(root, "single") {
             val only = stable.property(key = "only") { 1 }
             Spacer(Modifier.size(only.value.px, 10.px), "spacer")
         }
         root.children.collect(screen)
-        render(root, screen)
-        render(root, screen)
+        render(screen)
+        render(screen)
 
         assertTrue(
             screen.dataStore.stableLifeScope.reusedKeys.isEmpty(),

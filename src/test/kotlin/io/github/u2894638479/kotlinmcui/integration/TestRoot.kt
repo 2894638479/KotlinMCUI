@@ -21,7 +21,8 @@ import io.github.u2894638479.kotlinmcui.math.rect.MutRect
  * Nothing in `main` refers to this object.
  */
 internal object TestRoot {
-    internal val root: DslRoot by lazy { DslRoot(TestInput, TestRenderer, TestScreenFactory, TestUtils) }
+    val screenFactory = TestScreenFactory { root }
+    internal val root: DslRoot by lazy { DslRoot(TestInput, TestRenderer, screenFactory, TestUtils) }
     private val state get() = root.state
 
     /**
@@ -30,12 +31,11 @@ internal object TestRoot {
      * Cases that need a second (or throwaway) tree build one of these directly instead of asking the
      * runtime for the process root.
      */
-    fun newRoot(): DslRoot = DslRoot(
-        input = TestInput,
-        renderer = TestRenderer,
-        screenFactory = TestScreenFactory,
-        rootUtils = TestUtils,
-    )
+    fun newRoot(): DslRoot {
+        lateinit var root: DslRoot
+        root = DslRoot(TestInput, TestRenderer, TestScreenFactory { root }, TestUtils)
+        return root
+    }
 
     val rect: MutRect get() = root.rect
     val children: DslChild.Group get() = root.children

@@ -1,11 +1,11 @@
 package io.github.u2894638479.kotlinmcui.integration
 
 import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
-import io.github.u2894638479.kotlinmcui.backend.DslRuntime
 import io.github.u2894638479.kotlinmcui.component.isFocused
+import io.github.u2894638479.kotlinmcui.container.DslDataStore
 import io.github.u2894638479.kotlinmcui.container.DslRoot
 import io.github.u2894638479.kotlinmcui.container.DslScreen
-import io.github.u2894638479.kotlinmcui.integration.TestRoot
+import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.dsl.decorator.tooltip
 import io.github.u2894638479.kotlinmcui.dsl.ui.Column
 import io.github.u2894638479.kotlinmcui.dsl.ui.EditableText
@@ -24,13 +24,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 
 /**
- * Mounting a screen wires it to the root it was mounted on, and the screen's readers then report that
- * root.
- *
- * This closes the producer gap left by the focus work: `DslDataStore.rootState` used to have no
- * writer at all, so every component fell back to the main root. The cases hold both ends of the rule -
- * a mount always stamps (a moved screen takes the new root), and the screen's own IME box, tooltip and
- * debug overlay answer from that stamp rather than from the main root.
+ * A screen keeps its construction root across mounts. Focus, tooltip and preedit readers use the
+ * state that root stamps at mount time.
  */
 class DslRootMountTest {
     private var previous: (() -> DslPlatformUtils)? = null
@@ -48,7 +43,10 @@ class DslRootMountTest {
         TestRuntime.restore(previous)
     }
 
-    private fun page() = TestBackend.create("page") { Spacer(Modifier.size(10.px, 10.px), "spacer") }.dslScreen
+    private fun screenOn(root: DslRoot, title: String, body: DslFunction) =
+        DslDataStore(TestPlatform, root, title, {}, body).dslScreen
+
+    private fun page(root: DslRoot) = screenOn(root, "page") { Spacer(Modifier.size(10.px, 10.px), "spacer") }
 
     private fun editable(initial: String): StableRW<String> {
         var text = initial
@@ -64,10 +62,10 @@ class DslRootMountTest {
 
     @Test
     fun `mounting stamps the screen with the root it was mounted on`() {
-        val screen = page()
+        val root = TestRoot.newRoot()
+        val screen = page(root)
         assertNull(screen.dataStore.rootState, "a screen has no tree before it is mounted")
 
-        val root = TestRoot.newRoot()
         root.children.collect(screen)
 
         assertSame(root.state, screen.dataStore.rootState, "the store now points at the root's state")
@@ -76,7 +74,7 @@ class DslRootMountTest {
     @Test
     fun `collectAll stamps every screen it adds`() {
         val root = TestRoot.newRoot()
-        val screen = page()
+        val screen = page(root)
 
         root.children.collectAll(listOf(screen))
 
@@ -84,10 +82,10 @@ class DslRootMountTest {
     }
 
     @Test
-    fun `a screen moved to another root is stamped with the new root`() {
+    fun `a hidden screen can only be mounted again by its owning root`() {
         val rootA = TestRoot.newRoot()
         val rootB = TestRoot.newRoot()
-        val screen = page()
+        val screen = page(rootA)
 
         val child = rootA.children.collect(screen)
         assertSame(rootA.state, screen.dataStore.rootState)
@@ -96,14 +94,42 @@ class DslRootMountTest {
         rootA.children.remove(child)
         assertSame(rootA.state, screen.dataStore.rootState, "removing keeps the last owner's state")
 
-        rootB.children.collect(screen)
-        assertSame(rootB.state, screen.dataStore.rootState, "the new root takes over the stamp")
+        val childrenBefore = rootB.children.toList()
+        assertFailsWith<IllegalStateException> { rootB.children.collect(screen) }
+        assertEquals(childrenBefore, rootB.children)
+        assertSame(rootA.state, screen.dataStore.rootState)
+
+        rootA.children.collect(screen)
+        assertSame(screen, rootA.children.last())
+    }
+
+    @Test
+    fun `collectAll rejects a foreign screen before mounting any screen in the batch`() {
+        val rootA = TestRoot.newRoot()
+        val rootB = TestRoot.newRoot()
+        val local = page(rootA)
+        val foreign = page(rootB)
+        val childrenBefore = rootA.children.toList()
+
+        assertFailsWith<IllegalStateException> { rootA.children.collectAll(listOf(local, foreign)) }
+
+        assertEquals(childrenBefore, rootA.children)
+        assertNull(local.dataStore.rootState)
+        assertNull(foreign.dataStore.rootState)
+    }
+
+    @Test
+    fun `the built in overlay must belong to the root that mounts it`() {
+        val root = TestRoot.newRoot()
+        val foreignRoot = DslRoot(TestInput, TestRenderer, root.screenFactory, TestUtils)
+
+        assertFailsWith<IllegalStateException> { foreignRoot.children }
     }
 
     @Test
     fun `the debug overlay reports the focus of its own tree`() {
-        val screen = page()
         val root = TestRoot.newRoot()
+        val screen = page(root)
         root.children.collect(screen)
         TestRoot.setFocus(null)
         val target = DslId("target")
@@ -115,13 +141,13 @@ class DslRootMountTest {
 
     @Test
     fun `preeditUsing reports whether the focused component accepts text input`() {
-        val screen = TestBackend.create("ime") {
+        val root = TestRoot.newRoot()
+        val screen = screenOn(root, "ime") {
             Column {
                 EditableText(stringProp = editable("abc"), preeditSelfRendered = false, id = "editor")
                 Spacer(Modifier.size(10.px, 10.px), "plain")
             }
-        }.dslScreen
-        val root = TestRoot.newRoot()
+        }
         root.children.collect(screen)
         TestBackend.mouseAt(Position(500.px, 500.px))
         render(screen)
@@ -140,10 +166,10 @@ class DslRootMountTest {
 
     @Test
     fun `the tooltip is built from the focus of its own tree`() {
-        val screen = TestBackend.create("tooltip") {
-            Spacer(Modifier.size(10.px, 10.px), "target").tooltip { Presets.Text { "tip" } }
-        }.dslScreen
         val root = TestRoot.newRoot()
+        val screen = screenOn(root, "tooltip") {
+            Spacer(Modifier.size(10.px, 10.px), "target").tooltip { Presets.Text { "tip" } }
+        }
         root.children.collect(screen)
         TestRoot.setFocus(null)
         // Keep the pointer off the component: only the focused path may build a tooltip layer here.
@@ -160,11 +186,11 @@ class DslRootMountTest {
 
     @Test
     fun `the IME box is built from the preedit of its own tree`() {
-        val screen = TestBackend.create("ime") {
+        val root = TestRoot.newRoot()
+        val screen = screenOn(root, "ime") {
             // Let the framework draw the IME box: an editor that renders its own preedit has none.
             EditableText(stringProp = editable("abc"), preeditSelfRendered = false, id = "box")
-        }.dslScreen
-        val root = TestRoot.newRoot()
+        }
         root.children.collect(screen)
         TestRoot.setFocus(null)
         TestBackend.mouseAt(Position(500.px, 500.px))
@@ -182,14 +208,14 @@ class DslRootMountTest {
     /** The public entry for driving focus from code, and the fact that it acts on one root only. */
     @Test
     fun `setFocus moves the focus of its own root and leaves another root alone`() {
-        val screenA = TestBackend.create("a") {
-            EditableText(stringProp = editable("abc"), preeditSelfRendered = false, id = "field")
-        }.dslScreen
-        val screenB = TestBackend.create("b") {
-            EditableText(stringProp = editable("def"), preeditSelfRendered = false, id = "field")
-        }.dslScreen
         val rootA = TestRoot.newRoot()
         val rootB = TestRoot.newRoot()
+        val screenA = screenOn(rootA, "a") {
+            EditableText(stringProp = editable("abc"), preeditSelfRendered = false, id = "field")
+        }
+        val screenB = screenOn(rootB, "b") {
+            EditableText(stringProp = editable("def"), preeditSelfRendered = false, id = "field")
+        }
         rootA.children.collect(screenA)
         rootB.children.collect(screenB)
         TestBackend.mouseAt(Position(500.px, 500.px))
@@ -209,10 +235,10 @@ class DslRootMountTest {
     fun `a closed root refuses mounting, rendering and setting focus`() {
         val root = TestRoot.newRoot()
         val open = TestRoot.newRoot()
-        val mounted = root.children.collect(page())
+        val mounted = root.children.collect(page(root))
         root.close()
 
-        assertFailsWith<IllegalStateException>("mounting") { root.children.collect(page()) }
+        assertFailsWith<IllegalStateException>("mounting") { root.children.collect(page(root)) }
         assertFailsWith<IllegalStateException>("unmounting") { root.children.remove(mounted) }
         assertFailsWith<IllegalStateException>("rendering") {
             kotlin.context(TestBackend, Unit, Position(0.px, 0.px)) { root.component.render<Unit>() }
@@ -220,7 +246,7 @@ class DslRootMountTest {
         assertFailsWith<IllegalStateException>("setting the focus") { root.setFocus(DslId("target")) }
 
         // Another root is unaffected: the door closes one tree, not the process.
-        open.children.collect(page())
+        open.children.collect(page(open))
         open.setFocus(DslId("target"))
         assertFalse(open.isClosed)
     }

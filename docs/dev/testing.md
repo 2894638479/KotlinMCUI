@@ -8,7 +8,7 @@ parent: Dev
 
 ## Core 的测试入口
 
-`src/test` 中的 `TestRoot.root` 是集成测试共用的根，由 `TestInput`、`TestRenderer`、`TestScreenFactory` 与 `TestUtils` 构造。`TestRoot.newRoot()` 创建独立的 Root 状态，但共用这四个测试对象。共享的 `TestScreenFactory` 固定以 `TestRoot.root` 创建 DataStore。若要验证另一根的 `session`，应显式构造绑定到该根的 DataStore，或提供相应的 Screen 工厂。测试夹具属于测试源码集，分发的 Core 主 jar 包含可在真实后端打开的 `test.TestPage`。
+`src/test` 中的 `TestRoot.root` 是集成测试共用的根。`TestRoot.newRoot()` 共享测试输入、渲染器和工具，但有自己的 Root 状态和屏幕工厂。多 Root 用例用目标根的工厂创建 Screen，或显式构造绑定到该根的 DataStore；不要把 `TestBackend.create` 为共享根创建的页面挂到另一根。测试夹具属于测试源码集，分发的 Core 主 jar 包含可在真实后端打开的 `test.TestPage`。
 
 `TestBackend.renderFrame(screen, mousePos)` 设置鼠标位置和共享根的 800 × 600 视口，挂载 Screen，在测试渲染器、`Unit` 参数和鼠标上下文中调用根的渲染入口，再在 `finally` 中卸载。卸载保留 Screen 的属性与最近布局。有些用例会直接操作布局后的控件，需要通过 Root 分发的用例则自行保持挂载。
 

@@ -123,7 +123,7 @@ fun DslChild.background(color: Color? = null) = change {
 裁剪与变换装饰器分别覆写带坐标的 `testHit`，使用本层矩形做门控或把位置逆变换后交给内层。装饰顺序决定使用的坐标空间。无坐标查询不经过这些空间检查。
 
 ## 全局状态
-每个 Root 有一份焦点、悬停、朗读与 IME 预编辑状态。挂载 Screen 时，`DslRoot.children.collect` 把该状态写入 Screen 的 DataStore；组件通过 DataStore 查询。卸载只摘除子槽，保留挂载状态引用，也不会自动清掉 Root 的焦点或组合状态。`root.setFocus(identity)` 可直接记录身份，显式传 `null` 清除；组件查询 `isFocused` 时还会检查 `focusable`。具体路由见[事件与焦点](event)。
+每个 Root 有一份焦点、悬停、朗读与 IME 预编辑状态。Screen 只可挂载到创建其 DataStore 的 Root。挂载成功后，组件通过 DataStore 查询该根的状态；卸载只摘除子槽，不清除该引用，也不自动清掉 Root 的焦点或组合状态。`root.setFocus(identity)` 可直接记录身份，显式传 `null` 清除；组件查询 `isFocused` 时还会检查 `focusable`。具体路由见[事件与焦点](event)。
 
 全局事件从根节点向下派发，顺序是**后序**的（先子后父）：子组件先知道自己失去了焦点，父容器最后才看到变化，便于父容器在子组件已更新后再做整体反应。
 

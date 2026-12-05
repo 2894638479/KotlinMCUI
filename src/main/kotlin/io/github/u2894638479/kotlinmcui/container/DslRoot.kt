@@ -147,8 +147,16 @@ class DslRoot(
     private val rawChildren: DslChild.Group by lazy {
         val factory = screenFactory
         require(factory != null) { "this root cannot hold screens: it was built without a screen factory" }
+        val overlay = factory.create("Dsl Overlay") { DslEntryLoader.overlays() }.dslScreen
+        checkMountOwner(overlay)
         DslChild.Group().also {
-            it.collectMounted(factory.create("Dsl Overlay") { DslEntryLoader.overlays() }.dslScreen)
+            it.collectMounted(overlay)
+        }
+    }
+
+    private fun checkMountOwner(child: DslComponent) {
+        if(child is DslScreen) check(child.dataStore.root === this) {
+            "screen '${child.dataStore.title}' belongs to another root"
         }
     }
 
@@ -159,28 +167,28 @@ class DslRoot(
     /**
      * This root's children: the overlay screen first, then whatever is mounted on it.
      *
-     * Mounting stamps the mounted screen's store with this root's state, so the components that screen
-     * builds find their own tree through `dataStore.rootState` rather than guessing a global root.
-     * The stamp is written on **every** [DslChild.Group.collect], not only the first one: writing it
-     * again is a no-op for a screen that comes back to the same root, and re-writing it is the only
-     * thing that stops a screen taken off one root from answering with that root's state once it is
-     * mounted on another.
-     *
-     * Removing does not clear the stamp. A hidden screen is not a destroyed one, and it is still the
-     * screen this root last mounted; the stamp lives on the screen's store, so it survives the child
-     * wrapper being thrown away.
+     * A screen belongs to the root passed to its [DslDataStore]. Mounting checks that ownership
+     * before adding the screen, then stamps the store with this root's state. A bulk mount checks
+     * every screen before adding any component. A hidden screen keeps its stamp and can be mounted
+     * again on its owner.
      *
      * The viewport is deliberately **not** stamped here. The owner writes [rect] every frame, and that
      * single write is the truth for the rect - a second write at mounting time would be a second truth.
      */
     val children: DslChild.Group by lazy {
         object : DslChild.Group, List<DslComponent> by rawChildren {
-            override fun collect(child: DslComponent) = checkOpen("mounting a screen").let {
-                rawChildren.collectMounted(child)
+            override fun collect(child: DslComponent): DslChild {
+                checkOpen("mounting a screen")
+                checkMountOwner(child)
+                return rawChildren.collectMounted(child)
             }
 
             override fun collectAll(list: List<DslComponent>) {
-                list.forEach { collect(it) }
+                if(list.isEmpty()) return
+                checkOpen("mounting a screen")
+                val batch = list.toList()
+                batch.forEach(::checkMountOwner)
+                batch.forEach { rawChildren.collectMounted(it) }
             }
 
             override fun remove(child: DslChild) = checkOpen("unmounting a screen").let { rawChildren.remove(child) }

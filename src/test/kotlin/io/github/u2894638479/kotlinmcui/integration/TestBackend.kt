@@ -31,7 +31,7 @@ import java.nio.file.Paths
  * Provides the fake platform's pieces so that [DslScreen.build]
  * and the complete layout/render pipeline can be exercised in tests.
  */
-internal object TestBackend : DslRootRenderer<Unit> by TestRenderer, DslRootScreenFactory<Unit> by TestScreenFactory {
+internal object TestBackend : DslRootRenderer<Unit> by TestRenderer, DslRootScreenFactory<Unit> by TestRoot.screenFactory {
 
     /** Run a single frame of the DSL lifecycle for the given [screen]. */
     fun renderFrame(screen: DslScreen, mousePos: Position = Position(0.px, 0.px)) {
@@ -69,15 +69,15 @@ internal object TestBackend : DslRootRenderer<Unit> by TestRenderer, DslRootScre
         set(value) { TestUtils.failCapture = value }
 
     /** The title of the last screen a case opened, which is how a test tells an error page apart. */
-    val lastScreenTitle get() = TestScreenFactory.lastTitle
+    val lastScreenTitle get() = TestRoot.screenFactory.lastTitle
 
     /** Forget what an earlier case asked the preview session to do, and unmount what it opened. */
     fun resetPreview() {
         TestUtils.captures.clear()
         TestUtils.quitCode = null
         TestUtils.failCapture = false
-        TestScreenFactory.lastTitle = null
-        TestScreenFactory.unmount()
+        TestRoot.screenFactory.lastTitle = null
+        TestRoot.screenFactory.unmount()
     }
 }
 
@@ -124,7 +124,7 @@ internal object TestRenderer : DslRootRenderer<Unit> {
 
 // ── Screen factory ───────────────────────────────────────────────────────────
 
-internal object TestScreenFactory : DslRootScreenFactory<Unit> {
+internal class TestScreenFactory(private val root: () -> DslRoot) : DslRootScreenFactory<Unit> {
     private var mounted: DslChild? = null
 
     /** The title the last screen was created with; a test clears it through [TestBackend.resetPreview]. */
@@ -133,7 +133,7 @@ internal object TestScreenFactory : DslRootScreenFactory<Unit> {
     override fun create(title: String, dslFunction: DslFunction): DslScreenHolder<Unit> {
         lastTitle = title
         return object : DslScreenHolder<Unit> {
-            private val store = DslDataStore(TestPlatform, TestRoot.root, title, {}, dslFunction)
+            private val store = DslDataStore(TestPlatform, root(), title, {}, dslFunction)
             // A real backend mounts in its own screen's lifecycle (the Minecraft Screen's added and
             // removed), which a headless fake does not have - showing is the only event it can hang
             // mounting on. A page that is never mounted is never built, and so never gets to fail.
@@ -146,12 +146,12 @@ internal object TestScreenFactory : DslRootScreenFactory<Unit> {
 
     private fun mount(screen: DslScreen) {
         unmount()
-        mounted = TestRoot.children.collect(screen)
+        mounted = root().children.collect(screen)
     }
 
     /** Unmount whatever a case opened: a leftover child would be rendered by every later case. */
     fun unmount() {
-        mounted?.let { TestRoot.children.remove(it) }
+        mounted?.let { root().children.remove(it) }
         mounted = null
     }
 }

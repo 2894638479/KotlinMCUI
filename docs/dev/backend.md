@@ -60,8 +60,8 @@ val root = DslRoot(input, renderer, screenFactory, rootUtils)
 
 - `renderer` 可空：为空表示这个根不绘制（连字体也没有）。需要绘制的组件会在使用处响亮失败，`scale` 退回 `1.0` 只影响布局近似。
 - **根不负责渲染**。每帧后端写 `root.rect`，然后在 `context(renderer, 参数, root.input.mouse)` 里调用 `root.component.render()`。顺序是契约：渲染期会把 `rect` 复制到每个已挂载的屏。
-- 首次读取 `children` 需要屏幕工厂，并惰性构建常驻入口 Overlay。承载屏在内部加入底层 Group，普通页面通过公开 `collect` 挂载时才走其根状态写入逻辑。[入口](entry)
-- 挂载由 `root.children.collect(screen)` 完成，并且**每次 collect 都会把 `root.state` 盖到该屏的 store 上**；`remove` 不清章（隐藏不是销毁）。
+- **Screen 归创建它的 Root 所有。** `root.children.collect(screen)` 在加入树前要求 `screen.dataStore.root === root`，成功后登记该根的焦点和悬停状态。批量挂载先检查整批，遇到外根 Screen 不会挂入同批的其他项。首次读取 `children` 时工厂创建的常驻 [Overlay Screen](entry) 也须属于本根。
+- `remove` 是隐藏，不是销毁；同一 Screen 可以挂回原根。要在另一窗口显示同一页面，用目标根的工厂和同一个 DSL 页面函数创建新的 Screen。宿主应保存 `collect` 返回的句柄供 `remove` 使用，不能用句柄的 `change` 代替换页。
 - 同一进程里有多个后端时，各建各的根，互不可见——框架里没有"进程根"这个概念。
 - **关闭边界**。`root.close()` 标记根关闭、取消会话协程并清理共享 session 属性。它阻止后续挂载、卸载、渲染、聚焦。各宿主仍负责释放各自的 Screen、事件源和帧驱动，Core 这里没有逐 Screen 关闭循环。`root.isClosed` 报告状态。
 

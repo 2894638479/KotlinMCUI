@@ -33,7 +33,7 @@ import java.util.concurrent.ConcurrentHashMap
 class DslDataStore(
     /** The platform helpers this screen's root runs on: process-level queries and commands. */
     val utils: DslPlatformUtils,
-    /** The root this screen is mounted on: drawing, input, screens and per-output helpers all come from it. */
+    /** The root this screen belongs to. Drawing, input, screens and per-output helpers all come from it. */
     val root: DslRoot,
     val title:String,
     val onClose:()-> Unit,
@@ -62,15 +62,8 @@ class DslDataStore(
 
 
     /**
-     * The state of the tree this screen is mounted on, or `null` while it is not mounted anywhere.
-     *
-     * This is the link a component follows to find its own tree: `DslRoot.children.collect` stamps it
-     * on the screen's store at mounting time, and stamps it again on every later mount, so a screen
-     * moved to another root answers from the new one. Removing a screen does not clear it - a hidden
-     * screen is not a destroyed one.
-     *
-     * `null` therefore means "never mounted", and reading focus or hover from a component in that state
-     * fails loudly rather than falling back to some other tree's state.
+     * The owning root's tree state. Mounting sets it, and hiding the screen retains it.
+     * Before the first mount it is `null`, and a component's focus and hover queries require it.
      */
     internal var rootState: DslRootState? = null
 
