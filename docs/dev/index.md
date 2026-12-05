@@ -17,6 +17,7 @@ nav_order: 7
 | 怎样核对一项修改的实际效果？ | [测试与人工提测](testing.md) |
 | 还有哪些测试、Bug 和功能需要跟进？ | [项目待办](backlog.md) |
 | 设置保存在哪里？Core 怎样发布给后端使用？ | [配置](config.md) · [发布](release.md) |
+| 下载页列哪些产物？Forge 的 KFF 和 KLF 怎么选？ | [下载页与发行包](distribution.md) |
 
 ## 分层
 ```

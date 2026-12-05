@@ -44,6 +44,8 @@ Core、Fabric、Web、Window 共用这份清单。成员发现问题、交付修
 | G-018 | 运行时与输入、渲染与后端 | Fabric 的滚轮事件只被 UI 部分消费时，游戏仍收到两轴的完整输入。 | 源码已定位。核对内层、外层及游戏各自实际收到的滚动量。[滚动余量](event.md) |
 | G-019 | 渲染与后端 | 预览测试夹具在泵帧超时后仍等待未退出的截图任务，单次失败可拖延数分钟。 | 历史夹具已复现，当前 `runWithFrames` 仍在 `finally` 中等待。验收时让帧号停止并观察测试能否按时结束。关联生产路径 G-011。 |
 | G-020 | 文本与控件、运行时与输入 | 颜色页模式按钮和横向 alpha 滑块共用身份，Tab 后两者同时高亮，再按 Tab 焦点仍停在原处。 | T-005 首版 `fde4ba85ca0e` 人工失败。Core 候选 `e0d4876bf17b` 已给同级控件分配独立身份，Fabric 1.20.1 `bccc33e` 验证两次 Tab 依次只高亮一个控件。2026-12-02 人工复测通过，T-005 关闭。 |
+| G-021 | 渲染与后端 | 当前 Fabric 1.20.1 客户端后端在 Loader 元数据里硬性要求 Fabric API，Modrinth 和 CurseForge 的发布配置却只列了 Core 和 Fabric Language Kotlin 两项必需依赖。 | 已核对源码和 Modrinth 实际产物。同版本号的[线上后端](https://modrinth.com/mod/kotlinmcui-backend/version/Z1KnFdL2)未声明 Fabric API，且接受任意 Core。下次发布应对照最终 jar 与发行站关系，在干净实例验证安装。关联 F-014。 |
+| G-022 | 渲染与后端 | Modrinth 上两个 KFF 客户端后端的必需前置与发行 jar 的语言加载器不符。[Forge 1.20.1](https://modrinth.com/mod/kotlinmcui-backend/version/eGw2R7Ff) 标了 KotlinLangForge，[NeoForge 1.21.1](https://modrinth.com/mod/kotlinmcui-backend/version/GymeJquI) 标了 Fabric Language Kotlin。 | 已下载并核对这两个 alpha.18 主 jar，均声明 `modLoader = "kotlinforforge"`。需校正对应版本的发行站依赖，并在干净实例从消费 mod 安装，确认取得正确提供者并能开页。关联 F-014。 |
 
 ## 待实现的功能
 
@@ -63,6 +65,8 @@ Core、Fabric、Web、Window 共用这份清单。成员发现问题、交付修
 | F-010 | 体验待决定 | 文本与控件 | 颜色为灰色时，用户新选的色相是否应在恢复饱和度后生效？当前调色板能记住进入灰阶前的有效色相，但 RGB 值无法表达在灰阶中新选的色相。[拖动与局部状态](color.md#拖动与局部状态) |
 | F-011 | 旧 beta 候选，待选 | 文本与控件、运行时与输入 | 是否提供统一处理按压、禁用和空格键激活的 Button？若重做，以当前按钮对照鼠标和键盘操作，保留已选页面按钮的禁用行为。[当前按钮与输入](event.md#按钮) |
 | F-012 | 旧 beta 候选，待选 | 渲染与后端、文本与控件 | 是否将通用绘制、控件主题和可选的游戏内容绘制拆开？若重做，对照默认按钮外观和 Minecraft 提示框的留白、边框。变更默认外观需另行确认。[现行后端绘制接口](backend.md#渲染原语与不变量) |
+| F-013 | alpha 依赖策略，待决定 | 主 agent、渲染与后端 | 两个 mod 依赖不兼容的 Core 时，是否要求它们能在同一游戏实例运行？当前 Fabric 由多个 mod 共享一份 Core，客户端或服务端选用匹配的后端。需确定消费方可声明的兼容版本，以及是否需要由同一个游戏后端承载不同版本的 UI。用两个消费方分别核对兼容组合及冲突组合的加载结果。安装体验见 F-014。[现行安装方式](../start/create-project.md) · [后端启动](backend.md) |
+| F-014 | 下载项已确认，打包与安装待验证 | 主 agent、渲染与后端 | 下载页提供单 Core 和 Core + 指定后端。Forge 的 KFF、KLF 构建并列，分别标明所需提供者。按设计在 Fabric 1.20.1、Forge 1.20.1 和 NeoForge 1.21.1 核对启动器安装、手动下载数及业务页面。专用服务端按需验证 headless，旧 Forge 另选打包方式。关联 G-021、G-022。[下载页与发行包](distribution.md) |
 
 ## 怎样维护
 
