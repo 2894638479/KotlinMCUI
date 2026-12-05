@@ -3,13 +3,18 @@ package io.github.u2894638479.kotlinmcui.integration
 import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
 import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
+import io.github.u2894638479.kotlinmcui.dsl.decorator.clickable
 import io.github.u2894638479.kotlinmcui.dsl.ui.Box
 import io.github.u2894638479.kotlinmcui.dsl.ui.LateBox
 import io.github.u2894638479.kotlinmcui.dsl.ui.Overlay
 import io.github.u2894638479.kotlinmcui.dsl.ui.TextFlatten
+import io.github.u2894638479.kotlinmcui.input.KeyModifiers
+import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.align.OverlayAlign
 import io.github.u2894638479.kotlinmcui.math.px
+import io.github.u2894638479.kotlinmcui.math.rect.Rect
+import io.github.u2894638479.kotlinmcui.math.rect.vertices
 import io.github.u2894638479.kotlinmcui.modifier.Modifier
 import io.github.u2894638479.kotlinmcui.modifier.size
 import kotlin.test.*
@@ -47,6 +52,30 @@ class DslContainerTest {
 
         lateBox.layoutVertical()
         assertEquals(declared, lateBox.children.size, "a second layout pass must not re-run the content")
+    }
+
+    @Test
+    fun `overlay declared during main layout joins the first batch at its final anchor`() {
+        val clicks = mutableListOf<String>()
+        val screen = buildScreen {
+            LateBox(Modifier.size(100.px, 60.px)) {
+                Overlay(align = OverlayAlign.FixRect(this)) { Box {}.clickable { clicks += "late" } }
+            }
+            Overlay(align = OverlayAlign.FixRect(Rect(390.px, 290.px, 410.px, 310.px))) {
+                Box {}.clickable { clicks += "early" }
+            }
+        }
+        val (_, late, anchor) = screen.children
+        assertEquals(anchor.rect.vertices, late.rect.vertices)
+        val mounted = TestRoot.children.collect(screen)
+        try {
+            context(KeyModifiers(), Position(400.px, 300.px)) { TestRoot.mouseDown(MouseButton.LEFT) }
+            context(KeyModifiers(), Position(360.px, 280.px)) { TestRoot.mouseDown(MouseButton.LEFT) }
+            assertEquals(listOf("early", "late"), clicks)
+        } finally {
+            TestRoot.setFocus(null)
+            TestRoot.children.remove(mounted)
+        }
     }
 
     @Test

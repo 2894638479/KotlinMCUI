@@ -71,17 +71,17 @@ class DslScreen private constructor(
     context(ctx: DslContext)
     private fun buildMainTree(): DslChild.Group {
         val batch = DslChild.Group()
-        ctx.withChildren(children) {
-            ctx.withOverlays(batch) {
+        ctx.withOverlays(batch) {
+            ctx.withChildren(children) {
                 dslFunction()
                 children.forEach {
                     it.attachInstance()
                     it.build()
                 }
             }
+            layoutHorizontal()
+            layoutVertical()
         }
-        layoutHorizontal()
-        layoutVertical()
         return batch
     }
 

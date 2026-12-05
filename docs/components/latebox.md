@@ -21,6 +21,8 @@ LateBox {
 ```
 内部有一个`Rect`作为接收者。可以读取`width`，`height`等属性来控制内部执行流。
 
+在界面主树的 `LateBox` 里也可以声明普通浮层：`Overlay(align = OverlayAlign.FixRect(this)) { /* 内容 */ }`。浮层会在同一帧按这个 `LateBox` 分配到的矩形布局，不占用它的子布局空间。
+
 ## 实现
 通过把`build`延迟到`LateBox`的`layoutVertical`阶段执行。此时已经知道了`LateBox`自身的宽高。
 
