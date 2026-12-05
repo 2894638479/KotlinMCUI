@@ -1,11 +1,13 @@
 package io.github.u2894638479.kotlinmcui.integration
 
 import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
+import io.github.u2894638479.kotlinmcui.backend.DslRootRenderer
 import io.github.u2894638479.kotlinmcui.component.DslComponent
+import io.github.u2894638479.kotlinmcui.container.DslChild
 import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.dsl.*
 import io.github.u2894638479.kotlinmcui.dsl.ui.*
-import io.github.u2894638479.kotlinmcui.math.Measure
+import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
 import io.github.u2894638479.kotlinmcui.modifier.Modifier
 import io.github.u2894638479.kotlinmcui.modifier.height
@@ -13,8 +15,6 @@ import io.github.u2894638479.kotlinmcui.modifier.padding
 import io.github.u2894638479.kotlinmcui.modifier.size
 import io.github.u2894638479.kotlinmcui.modifier.width
 import io.github.u2894638479.kotlinmcui.prop.StableRW
-import io.github.u2894638479.kotlinmcui.prop.getValue
-import io.github.u2894638479.kotlinmcui.prop.setValue
 import io.github.u2894638479.kotlinmcui.scroll.Scroller
 import kotlin.test.*
 import org.junit.jupiter.api.AfterEach
@@ -38,6 +38,33 @@ class DslLazyTest {
         return screen
     }
 
+    private enum class ItemStage { Build, Horizontal, Vertical, Render }
+
+    private fun DslChild.recordStages(stages: MutableList<ItemStage>) = change { child ->
+        object : DslComponent by child {
+            override fun build() {
+                stages += ItemStage.Build
+                child.build()
+            }
+
+            override fun layoutHorizontal() {
+                stages += ItemStage.Horizontal
+                child.layoutHorizontal()
+            }
+
+            override fun layoutVertical() {
+                stages += ItemStage.Vertical
+                child.layoutVertical()
+            }
+
+            context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+            override fun <RP> render() {
+                stages += ItemStage.Render
+                child.render()
+            }
+        }
+    }
+
     @Test
     fun `LazyColumn builds without crash`() {
         val screen = buildScreen {
@@ -59,9 +86,9 @@ class DslLazyTest {
     }
 
     @Test
-    fun `loading a lazy item lays out only that item on the cross axis`() {
-        val columnLayouts = mutableListOf<Int>()
-        val rowLayouts = mutableListOf<Int>()
+    fun `visible lazy items complete layout and rendering while offscreen size reads only measure`() {
+        val columnStages = List(10) { mutableListOf<ItemStage>() }
+        val rowStages = List(10) { mutableListOf<ItemStage>() }
         lateinit var columnScroll: StableRW<Scroller>
         lateinit var rowScroll: StableRW<Scroller>
         val screen = buildScreen {
@@ -70,27 +97,26 @@ class DslLazyTest {
                 rowScroll = local { Scroller.empty }
                 LazyColumn(Modifier.size(80.px, 80.px), columnScroll) {
                     val padded = Modifier.height(20.px).padding(left = 4.px, right = 11.px)
-                    for (i in 0..9) Spacer(padded, id = i).change { child ->
-                        object : DslComponent by child {
-                            override fun layoutHorizontal() { columnLayouts += i }
-                        }
+                    for (i in columnStages.indices) {
+                        Spacer(padded, id = i).recordStages(columnStages[i])
                     }
                 }
                 LazyRow(Modifier.size(80.px, 80.px), rowScroll) {
-                    for (i in 0..9) Spacer(Modifier.size(20.px, 20.px), id = i).change { child ->
-                        object : DslComponent by child {
-                            override fun layoutVertical() { rowLayouts += i }
-                        }
+                    for (i in rowStages.indices) {
+                        Spacer(Modifier.size(20.px, 20.px), id = i).recordStages(rowStages[i])
                     }
                 }
             }
         }
-        columnLayouts.clear()
-        rowLayouts.clear()
+        val completed = listOf(ItemStage.Build, ItemStage.Horizontal, ItemStage.Vertical, ItemStage.Render)
+        val firstFrame = List(4) { completed } + List(6) { emptyList<ItemStage>() }
+        assertEquals(firstFrame, columnStages)
+        assertEquals(firstFrame, rowStages)
+
         assertEquals(20.px, columnScroll.getValue().items[9].size)
         assertEquals(20.px, rowScroll.getValue().items[9].size)
-        assertEquals(listOf(9), columnLayouts)
-        assertEquals(listOf(9), rowLayouts)
+        assertEquals(firstFrame.dropLast(1) + listOf(listOf(ItemStage.Build, ItemStage.Horizontal)), columnStages)
+        assertEquals(firstFrame.dropLast(1) + listOf(listOf(ItemStage.Build)), rowStages)
         val column = screen.children.single().children[0]
         val item = column.children[9]
         assertEquals(4.px, item.rect.left - column.rect.left)
@@ -131,6 +157,25 @@ class DslLazyTest {
             }
         }
         assertTrue(screen.children.isNotEmpty())
+    }
+
+    @Test
+    fun `LazyRow builds each visible nested LazyColumn item once in a root frame`() {
+        var builds = 0
+        val screen = buildScreen {
+            LazyRow(Modifier.size(80.px, 40.px)) {
+                LazyColumn(Modifier.size(80.px, 40.px)) {
+                    Box(Modifier.height(40.px)) {
+                        builds++
+                        Spacer(Modifier.size(12.px, 12.px), id = "content")
+                    }
+                }
+            }
+        }
+
+        val item = screen.children.single().children.single().children.single()
+        assertEquals(1, builds)
+        assertEquals(1, item.children.size)
     }
 
     @Test

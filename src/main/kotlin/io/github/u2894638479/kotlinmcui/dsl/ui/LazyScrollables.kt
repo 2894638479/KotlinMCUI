@@ -62,9 +62,9 @@ fun LazyRow(
 // ── Implementation ───────────────────────────────────────────────────────────
 
 /**
- * A scrollable container that only builds and renders children within the
- * visible region. Children outside the viewport are never loaded — their
- * size is discovered on first access and cached thereafter.
+ * A scrollable container whose items are built and measured on demand.
+ * Scrolling and boundary queries can measure offscreen items. Only items
+ * intersecting the viewport complete both layout axes and render.
  */
 context(ctx: DslContext)
 private fun LazyScrollable(
@@ -109,26 +109,38 @@ private fun LazyScrollable(
             if (axis == Axis.Vertical) super.contentMinHeight else 0.px
         }
 
-        override fun layoutVertical() = layoutAxis(Axis.Vertical)
-        override fun layoutHorizontal() = layoutAxis(Axis.Horizontal)
+        override fun layoutHorizontal() {
+            if (axis == Axis.Horizontal) layoutScrollAxis()
+        }
 
-        private fun layoutAxis(layoutAxis: Axis) {
-            // Only handle layout on the scroll axis; delegate cross-axis.
-            if (layoutAxis != axis) return delegate.run {
-                if (axis == Axis.Vertical) layoutHorizontal() else layoutVertical()
+        override fun layoutVertical() {
+            if (axis == Axis.Vertical) {
+                layoutScrollAxis()
+            } else {
+                Aligner.simplePlace.align(
+                    instance.rect.bound(Axis.Vertical),
+                    visibleChildren.map { it.alignableVertical },
+                )
+                visibleChildren.forEach { it.layoutVertical() }
             }
+        }
 
+        private fun layoutScrollAxis() {
             val scroller = createLazyScroller()
             scroller.updateScroll()
-            val visibleIndices = scroller.updateIndex()
-            visibleChildren = if (visibleIndices.isEmpty()) emptyList()
-            else children.subList(visibleIndices.first, visibleIndices.last + 1)
-
-            val rect = instance.rect
+            val candidateIndices = scroller.updateIndex()
+            val candidates = if (candidateIndices.isEmpty()) emptyList()
+            else children.subList(candidateIndices.first, candidateIndices.last + 1)
+            val viewport = instance.rect.bound(axis)
             val move = (scroller.scroll - scroller.offset).scaled
-            val low = rect.bound(axis).low - move
-            val high = rect.bound(axis).high
-            Aligner.close(Align.LOW).align(low, high, visibleChildren.map { it.alignable(axis) })
+            val bounds = candidates.map { it.alignable(axis) }
+            Aligner.close(Align.LOW).align(viewport.low - move, viewport.high, bounds)
+            visibleChildren = if (viewport.high > viewport.low) {
+                candidates.filterIndexed { index, _ ->
+                    val item = bounds[index]
+                    item.high > item.low && item.high > viewport.low && item.low < viewport.high
+                }
+            } else emptyList()
             if (axis == Axis.Vertical) visibleChildren.forEach { it.layoutVertical() }
             else visibleChildren.forEach { it.layoutHorizontal() }
             this.scroller = scroller
@@ -171,9 +183,8 @@ private fun LazyScrollable(
         // ── Scroller factory ─────────────────────────────────────────────
 
         /**
-         * Create a scroller whose [items] are lazily loaded. Accessing
-         * `items[i]` triggers build + layout of child [i] and caches the
-         * result for subsequent access.
+         * Accessing `items[i]` builds the item and caches its scroll-axis size.
+         * Columns lay out each measured item horizontally first to determine its height.
          */
         private fun createLazyScroller(): Scroller = object : Scroller {
             override val scale = delegate.scale
@@ -199,9 +210,10 @@ private fun LazyScrollable(
         private fun loadItem(index: Int): Scroller.Item {
             val child = children[index]
             child.build()
-            val crossAxis = if (axis == Axis.Vertical) Axis.Horizontal else Axis.Vertical
-            Aligner.simplePlace.align(instance.rect.bound(crossAxis), listOf(child.alignable(crossAxis)))
-            if (crossAxis == Axis.Horizontal) child.layoutHorizontal() else child.layoutVertical()
+            if (axis == Axis.Vertical) {
+                Aligner.simplePlace.align(instance.rect.bound(Axis.Horizontal), listOf(child.alignableHorizontal))
+                child.layoutHorizontal()
+            }
             val size = child.outerMinSize(axis)
             return object : Scroller.Item {
                 override val identity get() = child.identity
