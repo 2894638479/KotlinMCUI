@@ -44,6 +44,7 @@ Core、Fabric、Web、Window 共用这份清单。成员发现问题、交付修
 | G-020 | 文本与控件、运行时与输入 | 颜色页模式按钮和横向 alpha 滑块共用身份，Tab 后两者同时高亮，再按 Tab 焦点仍停在原处。 | T-005 首版 `fde4ba85ca0e` 人工失败。Core 候选 `e0d4876bf17b` 已给同级控件分配独立身份，Fabric 1.20.1 `bccc33e` 验证两次 Tab 依次只高亮一个控件。2026-12-02 人工复测通过，T-005 关闭。 |
 | G-021 | 渲染与后端 | 当前 Fabric 1.20.1 客户端后端在 Loader 元数据里硬性要求 Fabric API，Modrinth 和 CurseForge 的发布配置却只列了 Core 和 Fabric Language Kotlin 两项必需依赖。 | 已核对源码和 Modrinth 实际产物。同版本号的[线上后端](https://modrinth.com/mod/kotlinmcui-backend/version/Z1KnFdL2)未声明 Fabric API，且接受任意 Core。下次发布应对照最终 jar 与发行站关系，在干净实例验证安装。关联 F-014。 |
 | G-022 | 渲染与后端 | Modrinth 上两个 KFF 客户端后端的必需前置与发行 jar 的语言加载器不符。[Forge 1.20.1](https://modrinth.com/mod/kotlinmcui-backend/version/eGw2R7Ff) 标了 KotlinLangForge，[NeoForge 1.21.1](https://modrinth.com/mod/kotlinmcui-backend/version/GymeJquI) 标了 Fabric Language Kotlin。 | 已下载并核对这两个 alpha.18 主 jar，均声明 `modLoader = "kotlinforforge"`。需校正对应版本的发行站依赖，并在干净实例从消费 mod 安装，确认取得正确提供者并能开页。关联 F-014。 |
+| G-023 | 运行时与输入 | 对 Root 挂载句柄调用 `change(另一个 Screen)` 只替换槽内组件，不执行挂载。即使是同一 Root 创建的全新页面，Button 首帧读取高亮状态也会抛出未挂载异常。 | Window 离屏复现：纯背景能绘制，但读取焦点或悬停失败；曾在同根挂过的页面因保留状态，可能掩盖问题。宿主应通过卸载、挂载或原有页栈换页。根句柄是否应禁止替换待决定，不影响普通子组件装饰。 |
 
 ## 待实现的功能
 
