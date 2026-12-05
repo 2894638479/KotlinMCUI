@@ -88,7 +88,7 @@ override val focusable get() = true
 `delegate`访问的是前一级装饰后的对象。这个名称不是固定的，比如前面的例子里是`it`。`this`访问的是当前装饰产生的对象。`super`访问的是接口，调用的是接口中的默认实现。`instance`是最终装饰完成的对象。
 
 ## 布局过程
-自定义容器驱动每个子节点时，应遵守 `build() → layoutHorizontal() → layoutVertical() → render()` 的顺序。按需创建的子节点可以晚于父节点开始构建，例如 `LateBox` 在自身高度确定后才创建子节点。离屏项可以只做到横排；如果同帧内进入视口，就接着纵排、绘制，不再构建或横排。[布局顺序](../dev/layout.md#布局顺序)
+自定义容器在同一帧内驱动同一子节点实例时，按 `build() → layoutHorizontal() → layoutVertical() → render()` 的顺序调用，每个阶段最多一次。按需创建的子节点可以晚于父节点开始构建，例如 `LateBox` 在自身高度确定后才创建子节点。离屏项可以只做到横排；如果同帧内进入视口，就接着纵排、绘制，不再构建或横排。[布局顺序](../dev/layout.md#布局顺序)
 
 子控件需要实现`outerMinHeight`和`outerMinWidth`供外部读取，让父控件在layout时给它分配至少这么多空间（不一定遵循）。
 

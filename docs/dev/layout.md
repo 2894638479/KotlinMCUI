@@ -178,7 +178,9 @@ autoSize(default) = if (size.isAutoMin) minSize.ifNan { 0.px }
 `Modifier.align { }` 的块以 `Alignment` 为接收者，返回新的 `Alignment`。额外的 `DslPreventContext` 是带 DSL marker 的上下文参数，用于限制块内的外层 DSL 调用。
 
 ## 布局顺序
-**同一个内容节点的调用顺序固定为 `build() → layoutHorizontal() → layoutVertical() → render()`。** 容器开始布置子节点之前，子节点应已构建。纵向测量可以依赖横排给出的宽度，例如 `TextAutoFold` 按这个宽度折行并计算高度。绘制读取两轴完成后的几何。仅测量或被裁掉的节点可以跳过绘制。
+**同一帧内，对同一个内容节点实例，按 `build() → layoutHorizontal() → layoutVertical() → render()` 的顺序调用，每个阶段最多一次。** 可以在完成某个阶段后停下；若本帧还需继续，只能从下一阶段接着走。不能为试算尺寸或修正结果而重复已完成的阶段。
+
+容器开始布置子节点之前，子节点应已构建。纵向测量可以依赖横排给出的宽度，例如 `TextAutoFold` 按这个宽度折行并计算高度。绘制读取两轴完成后的几何。仅测量或被裁掉的节点可以跳过绘制。
 
 顺序以节点为单位。Root 逐个驱动 Screen，每个 Screen 在自己的 `render()` 入口内准备内容再绘制。普通主树先递归构建，再整树横排、纵排。普通 Overlay 分批处理，Tooltip 和 IME 浮层在主树布局后创建，各自按相同顺序准备子树。
 
