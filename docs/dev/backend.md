@@ -125,7 +125,7 @@ root.screenFactory.create(title) { /* DSL */ }.show()
 
 根节点的 `mouseDown` 会先根据命中结果转移焦点，然后**仍然**把事件向下传递——点击既是焦点操作也是普通事件。
 
-关闭页面时，`dslScreen.close()` 清理该页的局部和稳定属性，再调用 `dataStore.onClose` 让宿主处理返回等动作。在回调里再次调用 `dslScreen.close()` 会递归。临时卸载页面可以保留它的状态。[组件模型](component.md)
+`dslScreen.close()` 先清理该页的 `local` 和 `stable`，再调用 `dataStore.onClose`。这是**指定页面已经关闭**的通知，不是请宿主再关一次。宿主处理 Esc 时应先决定是否结束当前页：要结束才调用一次 `close()`；只最小化或拒绝返回就不调用。收到通知时只处理对应页的卸载与导航，不再调用它的 `close()`。打开子页时，父页只临时卸载，保留状态。[组件模型](component.md)
 
 `dataStore.pauseGame` 默认为 `true`，是否使用由后端决定。
 
