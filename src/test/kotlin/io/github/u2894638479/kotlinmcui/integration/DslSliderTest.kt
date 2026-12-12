@@ -4,6 +4,7 @@ import io.github.u2894638479.kotlinmcui.backend.DslPlatformUtils
 import io.github.u2894638479.kotlinmcui.component.FocusSource
 import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.integration.TestRoot
+import io.github.u2894638479.kotlinmcui.dsl.ui.Row
 import io.github.u2894638479.kotlinmcui.dsl.ui.Slider
 import io.github.u2894638479.kotlinmcui.input.Key
 import io.github.u2894638479.kotlinmcui.input.KeyModifiers
@@ -11,9 +12,13 @@ import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.math.Axis
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.px
+import io.github.u2894638479.kotlinmcui.math.rect.Rect
+import io.github.u2894638479.kotlinmcui.math.rect.center
+import io.github.u2894638479.kotlinmcui.math.rect.copyFrom
 import io.github.u2894638479.kotlinmcui.modifier.Modifier
 import io.github.u2894638479.kotlinmcui.modifier.size
 import io.github.u2894638479.kotlinmcui.prop.StableRW
+import io.github.u2894638479.kotlinmcui.prop.onSet
 import kotlin.test.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -42,17 +47,17 @@ class DslSliderTest {
     fun tearDown() { TestRuntime.restore(previousBackendProvider) }
 
     /** A hand-rolled [StableRW] so the test owns the value the slider writes into. */
-    private class DoubleProp(var v: Double) : StableRW<Double> {
+    private class SliderProp<T>(var v: T) : StableRW<T> {
         override fun getValue() = v
-        override fun setValue(value: Double) { v = value }
+        override fun setValue(value: T) { v = value }
     }
 
     private fun slider(
         axis: Axis,
         step: Double = 0.25,
         initial: Double = 0.5,
-    ): Pair<DslScreen, DoubleProp> {
-        val prop = DoubleProp(initial)
+    ): Pair<DslScreen, SliderProp<Double>> {
+        val prop = SliderProp(initial)
         val screen = TestBackend.create("test") {
             Slider(Modifier.size(100.px, 20.px), axis, prop, step, id = "slider") {}
         }.dslScreen
@@ -71,6 +76,35 @@ class DslSliderTest {
     }
 
     // ── Drag ────────────────────────────────────────────────────────────
+
+    @Test
+    fun `sliders without knob travel consume mouse gestures without writing progress`() {
+        val stepped = SliderProp(4).onSet { fail("the integer slider wrote $it without knob travel") }
+        val continuous = SliderProp(0.25).onSet { fail("the floating slider wrote $it without knob travel") }
+        val root = TestRoot.newRoot()
+        try {
+            val holder = checkNotNull(root.screenFactory).create("no knob travel") {
+                Row {
+                    Slider(Modifier.size(8.px, 20.px), Axis.Horizontal, 0..10, stepped, buttonSize = 8.px) {}
+                    Slider(Modifier.size(20.px, 6.px), Axis.Vertical, continuous, buttonSize = 8.px) {}
+                }
+            }
+            holder.show()
+            root.rect copyFrom Rect(0.px, 0.px, 100.px, 100.px)
+            val outside = Position(200.px, 200.px)
+            context(TestRenderer, Unit, outside) { root.component.render<Unit>() }
+
+            for (slider in holder.dslScreen.children[0].children) {
+                context(KeyModifiers(), slider.rect.center) { assertTrue(root.component.mouseDown(MouseButton.LEFT)) }
+                context(KeyModifiers(), outside) {
+                    root.component.mouseMove()
+                    assertTrue(root.component.mouseUp(MouseButton.LEFT))
+                }
+            }
+        } finally {
+            root.close()
+        }
+    }
 
     @Test
     fun `dragging a horizontal slider clamps progress at both ends`() {

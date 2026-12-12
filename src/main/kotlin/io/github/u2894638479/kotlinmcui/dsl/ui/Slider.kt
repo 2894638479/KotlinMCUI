@@ -145,21 +145,29 @@ private open class SliderImpl(
     var alreadyDown by status::alreadyDown
     var keyFocused by status::keyFocused
 
+    private fun travel(rect: Rect): Measure {
+        val length = if (axis == Axis.Horizontal) rect.width else rect.height
+        val travel = length - buttonSize
+        return if (travel.isFinite && travel.raw > 0.0) travel else 0.px
+    }
+
     context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
     fun <RP> renderButton() {
+        val rect = rect
+        val travel = travel(rect)
         val progress = this.progress
-        val buttonRect = when(axis) {
+        val buttonRect = if (travel == 0.px) rect else when(axis) {
             Axis.Horizontal -> Rect(
-                rect.left + (rect.width - buttonSize) * progress,
+                rect.left + travel * progress,
                 rect.top,
-                rect.right - (rect.width - buttonSize) * (1 - progress),
+                rect.right - travel * (1 - progress),
                 rect.bottom
             )
             Axis.Vertical -> Rect(
                 rect.left,
-                rect.top + (rect.height - buttonSize) * progress,
+                rect.top + travel * progress,
                 rect.right,
-                rect.bottom - (rect.height - buttonSize) * (1 - progress)
+                rect.bottom - travel * (1 - progress)
             )
         }
         backend.renderButton(buttonRect, instance.isHighlighted, true, knobColor)
@@ -180,10 +188,10 @@ private open class SliderImpl(
 
     fun setProgress(mouse: Position) {
         val rect = instance.rect
-        val value = when (axis) {
-            Axis.Horizontal -> (mouse.x - rect.left - buttonSize / 2) / (rect.width - buttonSize)
-            Axis.Vertical -> (mouse.y - rect.top - buttonSize / 2) / (rect.height - buttonSize)
-        }
+        val travel = travel(rect)
+        if (travel == 0.px) return
+        val offset = if (axis == Axis.Horizontal) mouse.x - rect.left else mouse.y - rect.top
+        val value = (offset - buttonSize / 2) / travel
         this.progress = value.coerceIn(0.0..1.0)
     }
 
