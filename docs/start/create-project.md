@@ -18,22 +18,22 @@ repositories {
 }
 
 dependencies {
-    implementation("com.github.2894638479:KotlinMCUI:v1.0.0-alpha.33")
-    modImplementation("com.github.2894638479:KotlinMCUI-backend:v1.0.0-alpha.20-fabric-1.20.1")
+    implementation("com.github.2894638479:KotlinMCUI:v1.0.0-alpha.34")
+    modRuntimeOnly("com.github.2894638479:KotlinMCUI-backend:v1.0.0-alpha.21-fabric-1.20.1")
 }
 ```
 
 以上只列 UI 相关坐标。保留项目本身的 Minecraft、映射、Fabric Loader、Fabric API 和 Fabric Language Kotlin 依赖。后端包含游戏类引用，由 Loom 重映射。固定两个完整的 tag，包括开头的 `v`；不要依赖分支快照或各自的最新版。
 
-上面是已发布组合。配套开发版新增了 [Core 的外部开页入口](create-demo.md)。如果业务代码只调用 Core，不直接引用后端类，保留 `implementation(Core)`，后端可用 `modRuntimeOnly(backend)` 仅加入开发运行环境。游戏客户端仍须安装后端。不要将开发版 API 用在上面的 alpha.33 上。
+使用 [Core 的外部开页入口](create-demo.md) 时，UI 编译依赖只需要 Core。上面的 `modRuntimeOnly` 把后端加入开发运行环境，不会把后端类放入编译类路径。若仍在源码中直接引用后端类，请先迁移这些调用，或暂时保留 `modImplementation`。
 
 ## 客户端安装
 
 - Minecraft 1.20.1、Java 17、Fabric Loader ≥ 0.19.5。
 - Fabric API（1.20.1 版）、Fabric Language Kotlin ≥ `1.14.1+kotlin.2.4.20`。Mod Menu 可选。
-- [Core 1.0.0-alpha.33](https://github.com/2894638479/KotlinMCUI/releases/tag/v1.0.0-alpha.33) 和 [后端 1.0.0-alpha.20+fabric+1.20.1](https://github.com/2894638479/KotlinMCUI-backend/releases/tag/v1.0.0-alpha.20-fabric-1.20.1)。各下载一个运行 jar，不要安装 `-sources.jar`。
+- [Core 1.0.0-alpha.34](https://github.com/2894638479/KotlinMCUI/releases/tag/v1.0.0-alpha.34) 和 [后端 1.0.0-alpha.21+fabric+1.20.1](https://github.com/2894638479/KotlinMCUI-backend/releases/tag/v1.0.0-alpha.21-fabric-1.20.1)。各下载一个运行 jar，不要安装 `-sources.jar`。
 
-在 `fabric.mod.json` 声明依赖时用模组 ID 和 **jar 内版本**，不是 Maven 的 tag 或文件名。Core 是 `kotlinmcui` / `1.0.0-alpha.33`，后端是 `kotlinmcuibackend` / `1.0.0-alpha.20`。后端要求精确的 Core 版本；旧版后端不能用来调用新版 API。
+在 `fabric.mod.json` 声明依赖时用模组 ID 和 **jar 内版本**，不是 Maven 的 tag 或文件名。Core 是 `kotlinmcui` / `1.0.0-alpha.34`，后端是 `kotlinmcuibackend` / `1.0.0-alpha.21`。后端要求精确的 Core 版本；旧版后端不能用来调用新版 API。
 
 如果同一业务模组还要在专用服务端运行、只在客户端使用 UI，请把 UI 类和入口隔离在客户端，不要给整个通用模组添加服务端也必须满足的 UI 依赖。GUI 入口登记在 `src/main/resources/META-INF/kotlinmcui/entries`，例如 `com.example.SettingsPage client`。可选 UI 还需要在缺少依赖时避免加载引用 UI 类的代码。
 

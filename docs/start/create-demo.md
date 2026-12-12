@@ -27,7 +27,7 @@ Presets.Button("Back") { closeScreen() }
 
 ## 从游戏按键或 Mod Menu 创建页面
 
-以下用法需要配套的开发版 Core 和游戏后端，**已发布的 Core alpha.33 / Fabric alpha.20 不包含这个入口**。业务代码只用 Core 的 API，不需要导入后端实现。
+以下用法从 Core alpha.34 和 Fabric 1.20.1 后端 alpha.21 开始支持。业务代码只用 Core 的 API，不需要导入后端实现。
 
 在客户端线程的按键回调里，创建一个新页面并显示：
 

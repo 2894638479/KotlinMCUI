@@ -19,7 +19,7 @@ Core、Fabric、Web、Window 共用这份清单。成员发现问题、交付修
 | V-003 | 待核对 | 运行时与输入、渲染与后端 | 对缩放至零的按钮记录点击接收者；对组合变换后的控件对照实际绘制位置与 tooltip 锚点。分别记录奇异变换的现行回退和可逆变换的结果。[变换与命中](event.md) |
 | V-004 | 待补实跑 | 渲染与后端 | 在 NeoForge 1.21.1 用打包后的 headless jar 启动真实服务端，检查入口发现、后端发布及世界启动。此前验证到了入口构造。[已有验证范围](../backend/headless.md#已实测的覆盖范围) |
 | V-005 | 已验证编译与重映射，待游戏验证 | 渲染与后端、运行时与输入 | Fabric 1.20.1 使用公开 Core alpha.33 和后端 alpha.20，在干净客户端核对安装前置。接入 OsuCraft 后按 O，验证选歌页按钮文字、点击、搜索、滚动和 Esc 返回；专服不安装 UI。不要把编译或无界面的工厂链接验证当作实机通过。关联 G-021。 |
-| V-006 | 待游戏验证 | 渲染与后端、运行时与输入 | 使用配套开发版而非 V-005 的已发布组合。OsuCraft 不带 Java 桥，按 O 用 Core 的 `createScreen { … }.show()` 开页，向 Mod Menu 返回 `.screen as Screen` 打开配置。分别验证首次显示、子页返回与 Esc 回到游戏或原菜单，再打开应为新实例。[外部开页](../start/create-demo.md) |
+| V-006 | 待游戏验证 | 渲染与后端、运行时与输入 | 在 Core alpha.34 和 Fabric 1.20.1 后端 alpha.21 上验证。OsuCraft 不带 Java 桥，按 O 用 Core 的 `createScreen { … }.show()` 开页，向 Mod Menu 返回 `.screen as Screen` 打开配置。分别验证首次显示、子页返回与 Esc 回到游戏或原菜单，再打开应为新实例。[外部开页](../start/create-demo.md) |
 | V-007 | 待核对源码映射 | 渲染与后端 | OsuCraft 隔离工程用 Loom 1.17.21、`implementation(Core)` 和 `modRuntimeOnly(backend)` 时，Mercury 重映射后端源码报无法解析 `DslRootInput`。Core 主包包含该类。核对 IDE 导航和源码映射是否受影响，不以把后端放回编译类路径作为修复。 |
 
 ## 待修的 Bug

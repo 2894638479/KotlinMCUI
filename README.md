@@ -48,14 +48,14 @@ repositories {
     maven("https://jitpack.io")
 }
 dependencies {
-    implementation("com.github.2894638479:KotlinMCUI:v1.0.0-alpha.33")
-    modImplementation("com.github.2894638479:KotlinMCUI-backend:v1.0.0-alpha.20-fabric-1.20.1")
+    implementation("com.github.2894638479:KotlinMCUI:v1.0.0-alpha.34")
+    modRuntimeOnly("com.github.2894638479:KotlinMCUI-backend:v1.0.0-alpha.21-fabric-1.20.1")
 }
 ```
 
 客户端同时安装 Core、配套后端、Fabric API 和 Fabric Language Kotlin。平台初始化由后端负责，业务入口注册在 `META-INF/kotlinmcui/entries`。详见[创建项目](docs/start/create-project.md)。
 
-**alpha.33 与旧后端不兼容。** 其他 Minecraft 版本请保持原来的配套版本，不要单独升级 Core。
+**alpha.34 与旧后端不兼容。** 其他 Minecraft 版本请保持原来的配套版本，不要单独升级 Core。
 
 ## 组件一览
 

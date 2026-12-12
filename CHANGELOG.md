@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.0.0-alpha.34
+
+For Fabric 1.20.1 use KotlinMCUI-backend `1.0.0-alpha.21+fabric+1.20.1`. Upgrade both jars together. Other Minecraft versions should keep their existing pair.
+
+Core now exposes `io.github.u2894638479.kotlinmcui.dsl.createScreen`. Mods can compile against Core alone and use the backend at runtime. Create a screen on the client thread after game startup; call `.show()` to display it or return `.screen as Screen` to Mod Menu.
+
+本版与 Fabric 1.20.1 后端 alpha.21 配套。使用新入口的 Mod 无需引用后端类，开发环境可将后端依赖改为 `modRuntimeOnly`。游戏客户端仍需安装后端、Fabric API 和 Fabric Language Kotlin。
+
+- 按键等游戏回调可用 `createScreen("Settings") { SettingsPage() }.show()` 直接开页，也可只创建并交出原生页面。
+- 请在游戏就绪后调用，不要在模组初始化或入口 `launch()` 期间调用。宿主不可用时会明确报错。
+- 原有 DSL 内部的 `showScreen()` 仍在调用页所属的 Root 打开子页，返回与资源清理规则不变。
+
 ## v1.0.0-alpha.33
 
 **Breaking changes since alpha.32.** For Minecraft, use Fabric 1.20.1 with KotlinMCUI-backend 1.0.0-alpha.20+fabric+1.20.1, Fabric API and Fabric Language Kotlin. Do not mix this Core with older backends. Other Minecraft targets should stay on their previous pair until a matching backend is available.
