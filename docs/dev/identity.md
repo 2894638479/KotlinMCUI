@@ -75,7 +75,7 @@ Column {
 
 `local` / `stable` 的 key **只是本声明点的子键**，不会跨声明点共享；想按名字共享只能用 `session` 或 `static`。
 
-`dispose { }` 注册的是独立条目，随所在边界清理。Screen 关闭时 `DslScreen.close` 先请数据存储清理 `stable`、`local`，然后调用宿主提供的 `onClose`。Root 关闭先取消 `sessionScope`，再清理会话槽；屏幕及可见性的销毁仍由宿主管理。清理回调抛错会中断各关闭路径的后续步骤。
+`dispose { }` 注册的是独立条目，随所在边界清理。单页关闭时，`DslScreen.close()` 先通过 `dataStore.dispose()` 清理 `stable`、`local`，再调用宿主提供的 `onClose`。[整个 Root 关停](backend.md#root-关停)时只释放资源，不发页面返回通知。宿主先清理自己的页面栈，Core 再清理仍挂载的页面，最后取消 `sessionScope` 并清理会话槽。`static` 不受影响。清理回调抛错仍可能中断后续清理（G-006）。
 
 例如 Screen 示例把计数器保存在父页的 `local`。打开子页时，内容闭包捕获同一个已取得的计数属性。父页卸载时保留数据存储与属性，子页点击能修改该值。返回后原父页重新挂载，在后续帧通过原来的键访问更新过的槽。
 

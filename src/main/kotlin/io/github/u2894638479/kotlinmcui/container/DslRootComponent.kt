@@ -96,7 +96,7 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
         children.forEach { it.rect copyFrom rect }
         children.asReversed().forEach { child ->
             try {
-                child.render()
+                if(child is DslScreen && child.dataStore.root === root) child.renderFrame() else child.render()
             } catch(e: Throwable) {
                 // Recorded for the preview session and rethrown: a development tool watching must
                 // not change what the platform does with a broken page.

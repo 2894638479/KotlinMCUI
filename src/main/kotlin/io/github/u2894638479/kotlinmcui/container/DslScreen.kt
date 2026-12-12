@@ -50,6 +50,11 @@ class DslScreen private constructor(
     override var children = DslChild.Group()
 
     override fun build() {
+        dataStore.root.checkOpen("building a screen")
+        buildTree()
+    }
+
+    private fun buildTree() {
         children = DslChild.Group()
         overlays = DslChild.Group()
         val ctx = DslContext(dataStore)
@@ -131,8 +136,15 @@ class DslScreen private constructor(
     }
 
     context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
-    override fun <RP> render() = dataStore.frame { buildFinish ->
-        build()
+    override fun <RP> render() {
+        dataStore.root.checkOpen("rendering a screen")
+        renderFrame()
+    }
+
+    /** Called after either the screen or its root has admitted the frame. */
+    context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
+    internal fun <RP> renderFrame() = dataStore.frame { buildFinish ->
+        buildTree()
         buildFinish()
         delegate.render()
     }

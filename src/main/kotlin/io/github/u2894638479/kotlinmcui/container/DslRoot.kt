@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * One root: the state, the viewport and the children that belong to it.
@@ -51,14 +52,14 @@ class DslRoot(
     /**
      * Run [block] on this root's thread, inline when the caller is already on it.
      *
-     * Posts received after [close] are skipped. Queued work is tied to [sessionScope].
+     * Work that has not started by [beginClose] is skipped. Queued work is tied to [sessionScope].
      * Across threads the only ordering is the dispatcher's queue, so it is not a way to sequence work
      * against the frame loop.
      */
     fun post(block: () -> Unit) {
-        if(closed) return
+        if(isClosed) return
         if(rootUtils.isOnSessionThread) block()
-        else sessionScope.launch { block() }
+        else sessionScope.launch { if(!isClosed) block() }
     }
 
     /**
@@ -117,42 +118,46 @@ class DslRoot(
      */
     internal val sessionPropertyMap = java.util.concurrent.ConcurrentHashMap<DslId, PropertyLifeScope.TimedProperty<*>>()
 
-    private var closed = false
+    private enum class CloseState { OPEN, CLOSING, CLOSED }
 
-    /** Whether [close] has run. */
-    val isClosed: Boolean get() = closed
+    private val closeState = AtomicReference(CloseState.OPEN)
+
+    /** Whether this root has stopped accepting new work. */
+    val isClosed: Boolean get() = closeState.get() != CloseState.OPEN
 
     /**
-     * Close this root. Rendering a frame, mounting or unmounting a screen, and calling [setFocus]
-     * require an open root.
+     * Stop admitting work, from any thread. The owner can still unmount screens on the root's thread
+     * before [close] releases the remaining mounted screens and session resources.
+     */
+    fun beginClose() {
+        closeState.compareAndSet(CloseState.OPEN, CloseState.CLOSING)
+    }
+
+    /**
+     * Finish closing on the root's thread, outside a frame. May also be called without [beginClose].
      *
-     * The order is **close first, then stop your own driving** - the frame loop, the executor, the
-     * recorder. This door deliberately does not stop those things: they belong to the backend, which is
-     * the only one that knows what it started. What the door guarantees is that a frame arriving after
-     * the close fails here, in the right place, instead of drawing into a root nobody is looking at.
-     *
-     * Calling it twice is fine.
+     * This disposes the screens still mounted here without issuing their navigation callbacks.
+     * The owner releases its unmounted screens and stops driving the root.
      */
     fun close() {
-        if(closed) return
-        closed = true
-        sessionScope.cancel()
-        sessionPropertyMap.values.forEach { it.onClear() }
-        sessionPropertyMap.clear()
+        if(closeState.getAndSet(CloseState.CLOSED) == CloseState.CLOSED) return
+        val screens = rawChildren.filterIsInstanceTo(linkedSetOf<DslScreen>())
+        rawChildren.clear()
+        state.clearFocusAndHover()
+        try {
+            screens.forEach { if(it.dataStore.root === this) it.dataStore.dispose() }
+        } finally {
+            sessionScope.cancel()
+            sessionPropertyMap.values.forEach { it.onClear() }
+            sessionPropertyMap.clear()
+        }
     }
 
     internal fun checkOpen(what: String) {
-        check(!closed) { "this root is closed: ${what} is not available after DslRoot.close()" }
+        check(!isClosed) { "this root is closed: $what is not available after shutdown begins" }
     }
-    private val rawChildren: DslChild.Group by lazy {
-        val factory = screenFactory
-        require(factory != null) { "this root cannot hold screens: it was built without a screen factory" }
-        val overlay = factory.create("Dsl Overlay") { DslEntryLoader.overlays() }.dslScreen
-        checkMountOwner(overlay)
-        DslChild.Group().also {
-            it.collectMounted(overlay)
-        }
-    }
+
+    private val rawChildren = DslChild.GroupImpl()
 
     private fun checkMountOwner(child: DslComponent) {
         if(child is DslScreen) check(child.dataStore.root === this) {
@@ -176,6 +181,13 @@ class DslRoot(
      * single write is the truth for the rect - a second write at mounting time would be a second truth.
      */
     val children: DslChild.Group by lazy {
+        if(!isClosed) {
+            val factory = screenFactory
+            require(factory != null) { "this root cannot hold screens: it was built without a screen factory" }
+            val overlay = factory.create("Dsl Overlay") { DslEntryLoader.overlays() }.dslScreen
+            checkMountOwner(overlay)
+            rawChildren.collectMounted(overlay)
+        }
         object : DslChild.Group, List<DslComponent> by rawChildren {
             override fun collect(child: DslComponent): DslChild {
                 checkOpen("mounting a screen")
@@ -191,7 +203,10 @@ class DslRoot(
                 batch.forEach { rawChildren.collectMounted(it) }
             }
 
-            override fun remove(child: DslChild) = checkOpen("unmounting a screen").let { rawChildren.remove(child) }
+            override fun remove(child: DslChild) {
+                check(closeState.get() != CloseState.CLOSED) { "this root is closed: unmounting a screen is no longer available" }
+                rawChildren.remove(child)
+            }
         }
     }
 

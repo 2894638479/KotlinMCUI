@@ -28,6 +28,7 @@ parent: Advanced
 - **根由后端自己建**：`DslRoot(input, renderer, screenFactory, rootUtils)`。框架不发根、也不替你持有根
 - **根不负责渲染**：每帧写`root.rect`，然后在`context(renderer, 参数, root.input.mouse)`里调用`root.component.render()`
 - **预览要显式起**：`DslPreview.start(root)`。平台发布不会再顺带触发它——预览画进哪个根，就由谁带着自己的根调用
-- **根的公开入口只有两个**：`root.setFocus(id)`（由代码设焦点，`null` 清除）与 `root.close()`（幂等；之后挂载、渲染、设焦点全部响亮失败）。拆除顺序是**先 `close()`，再停你自己的帧循环与执行器**
+- 用 `root.setFocus(id)` 设置焦点，传 `null` 清除。
+- **结束整个输出**时，在会话线程上、帧外调用 `root.close()`。它会释放仍挂载的页面和会话资源。若后端还持有页面栈或从别的线程发起关停，先调用 `root.beginClose()` 阻止新帧，再在会话线程卸载并释放栈中各页，最后调用 `root.close()`。不要为清栈逐页执行返回操作，也不要提前停掉会话线程。见[关停顺序](../dev/backend#root-关停)。
 - 将`DslEntryPage()`注册到对应`loader`的配置页面
 - 具体接口见源码与[后端接口](../dev/backend)

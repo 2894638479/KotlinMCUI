@@ -63,13 +63,22 @@ val root = DslRoot(input, renderer, screenFactory, rootUtils)
 - **Screen 归创建它的 Root 所有。** `root.children.collect(screen)` 在加入树前要求 `screen.dataStore.root === root`，成功后登记该根的焦点和悬停状态。批量挂载先检查整批，遇到外根 Screen 不会挂入同批的其他项。首次读取 `children` 时工厂创建的常驻 [Overlay Screen](entry) 也须属于本根。
 - `remove` 是隐藏，不是销毁；同一 Screen 可以挂回原根。要在另一窗口显示同一页面，用目标根的工厂和同一个 DSL 页面函数创建新的 Screen。宿主应保存 `collect` 返回的句柄供 `remove` 使用，不能用句柄的 `change` 代替换页。
 - 同一进程里有多个后端时，各建各的根，互不可见——框架里没有"进程根"这个概念。
-- **关闭边界**。`root.close()` 标记根关闭、取消会话协程并清理共享 session 属性。它阻止后续挂载、卸载、渲染、聚焦。各宿主仍负责释放各自的 Screen、事件源和帧驱动，Core 这里没有逐 Screen 关闭循环。`root.isClosed` 报告状态。
 
 | 宿主 | 启动与 Root | 一帧的数据流 |
 | --- | --- | --- |
 | Fabric 1.20.1 `a7a7fa2` | Fabric 初始化元数据，窗口构造后发布工具。后端创建自己的 Root，发布成功才接管游戏帧和输入 | GLFW 的鼠标与按键回调进入 Root，GUI 钩子按窗口尺寸驱动根，在 `Renderer.endFrame` 回放 |
 | Web `da31737` | 命令行入口初始化，`WebBackend.adoptRoot` 尝试发布工具并组装一个共享 Root | 连接输入排入串行帧线程，服务端使用 canvas backing 尺寸构建并录制。浏览器按序回放 |
 | Window `4cefc96` | 游戏由无界面后端触发入口启动，standalone 自己完成启动。`WindowSession` 创建 Root | AWT 输入和 Swing 重绘在 EDT 执行。面板逻辑尺寸驱动布局，Java2D 即时绘制 |
+
+### Root 关停
+
+只有整个输出结束时才关停 Root。普通换页、返回、最小化窗口都不关停 Root。没有额外页面需要清理时，宿主可以在会话线程、帧外直接调用 `root.close()`。需要跨线程发起或保留了页面栈的宿主按下面的顺序执行：
+
+1. **停止接受新工作**：调用 `root.beginClose()`，可以从其他线程发起。`root.isClosed` 从这时起就为 `true`，不代表资源已清理完毕。Root 拒绝新帧、挂载和设置焦点，仍允许卸载。也不能绕过 Root 直接对 Screen 发起新的构建或绘制。
+2. **宿主清栈**：等当前帧退出，在会话线程从栈顶到栈底移除页面，卸载仍挂载的页面并对每个实例调用一次 `dataStore.dispose()`。不调用 `dslScreen.close()`，因为此时不需要通知宿主返回，更不应重新挂载父页。已经卸载、只由宿主持有的页面，Core 无法从挂载树找到。
+3. **释放剩余资源**：在同一线程调用 `root.close()`。Core 记下剩余的直属 Screen（包括已创建的 Overlay），清空挂载关系和焦点、悬停身份，按实例释放这些页面，最后取消 `sessionScope` 并清理 `session` 属性。之后也不能卸载。重复调用 Root 的关闭方法不会重复清理；这不意味着可以重复调用 Screen 的 `close()`。
+
+例如 A 打开 B、B 打开 C 后，Web 和 Window 按 C、B、A 的顺序清栈，Core 再释放 Overlay。Web 在收到停止请求时先调用 `beginClose()`，清理交给帧线程；Window 在 EDT 上完成这两步。帧循环、事件源和执行器仍由宿主管理，不能先停掉执行清理的线程。Fabric 1.20.1 的页面切换不走这条路径。
 
 ## 预览
 预览是工具，不是进程事实：`DslPreview.start(root)`，**显式调用**，画进你给的那个根。平台发布不会再顺带触发它。
@@ -150,9 +159,9 @@ UI 构建状态是线程受限的：`DslContext` 记录创建它的线程，所�
 
 调度器属于根：`DslRootUtils.sessionDispatcher` 是**会话级**的主线程调度器，供属性作用域创建协程使用（`clickable { launch { } }` 就跑在它上面），预览会话也把建屏与截图派发到它。它必须是串行调度器，不能是并行池：UI 构建状态是线程受限的。
 
-根还持有 **`DslRoot.sessionScope`**：`SupervisorJob + sessionDispatcher`，**随 `root.close()` 取消**。要挂并发的协程用它，这样它不会活得比它操作的树更久。
+根还持有 **`DslRoot.sessionScope`**：`SupervisorJob + sessionDispatcher`，随 `root.close()` 取消。`beginClose()` 本身不取消会话协程。
 
-**写 `local` / `stable` 在根的会话线程上执行。** 这两个普通映射的跨线程写入会产生竞态。从其他线程修改状态时，用 `DslRoot.post` 把操作投递给 `sessionScope`。已经在会话线程上时，`post` 按 `DslRootUtils.isOnSessionThread` 的结果内联执行。内联回调的异常传给调用者，投递回调的异常由协程处理。Root 关闭后，两条路径都跳过新回调，等待调度的工作随 `sessionScope` 取消。跨线程投递按调度器队列处理，与帧循环之间没有顺序保证。
+**写 `local` / `stable` 在根的会话线程上执行。** 这两个普通映射的跨线程写入会产生竞态。从其他线程修改状态时，用 `DslRoot.post` 把操作投递给 `sessionScope`。已经在会话线程上时，`post` 按 `DslRootUtils.isOnSessionThread` 的结果内联执行。内联回调的异常传给调用者，投递回调的异常由协程处理。跨线程投递按调度器队列处理，与帧循环之间没有顺序保证。从 `beginClose()` 起，新的和已排队但尚未开始的 `post` 都会跳过回调。宿主须用自己的调度器安排清理。
 
 ## 写一个最小后端
 必须实现的成员分布大致是：渲染接口十余个（缩放、`renderQuad`、`renderTriangles`、原版风格的按钮/槽位/容器/提示底纹/物品/默认背景、裁剪、变换、取字体）、输入接口四个、元数据五个、平台工具四五个、根工具七八个、以及 Screen 工厂一个。

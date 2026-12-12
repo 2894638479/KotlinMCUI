@@ -7,6 +7,8 @@ import io.github.u2894638479.kotlinmcui.container.DslRoot
 import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.dsl.decorator.tooltip
+import io.github.u2894638479.kotlinmcui.dsl.local
+import io.github.u2894638479.kotlinmcui.dsl.stable
 import io.github.u2894638479.kotlinmcui.dsl.ui.Column
 import io.github.u2894638479.kotlinmcui.dsl.ui.EditableText
 import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
@@ -19,6 +21,7 @@ import io.github.u2894638479.kotlinmcui.modifier.size
 import io.github.u2894638479.kotlinmcui.prop.StableRW
 import io.github.u2894638479.kotlinmcui.text.CodePoints
 import io.github.u2894638479.kotlinmcui.widget.Presets
+import kotlinx.coroutines.Job
 import kotlin.test.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -253,12 +256,60 @@ class DslRootMountTest {
 
     @Test
     fun `closing a root twice is fine and isClosed reports it`() {
-        val root = TestRoot.newRoot()
+        val factory = TestScreenFactory { error("an unused root should never create its overlay") }
+        val root = DslRoot(TestInput, TestRenderer, factory, TestUtils)
         assertFalse(root.isClosed)
 
+        root.beginClose()
+        assertTrue(root.children.isEmpty())
         root.close()
         root.close()
 
         assertTrue(root.isClosed)
+    }
+
+    @Test
+    fun `root shutdown finishes the admitted frame and releases the pages still mounted`() {
+        val root = TestRoot.newRoot()
+        val cleanups = mutableListOf<String>()
+        var notified = false
+        lateinit var job: Job
+        val retained = DslDataStore(TestPlatform, root, "retained", { notified = true }) {
+            stable.dispose {
+                cleanups += "stable"
+                root.close()
+            }
+            local.dispose { cleanups += "local" }
+            job = stable.coroutineScope.coroutineContext[Job]!!
+        }.dslScreen
+        val overlay = root.children.first() as DslScreen
+        root.children.collect(retained)
+        val hosted = screenOn(root, "hosted") {
+            stable.dispose { cleanups += "hosted" }
+            root.beginClose()
+        }
+        val hostMount = root.children.collect(hosted)
+        root.setFocus(retained.identity)
+
+        // The hosted page draws first and stops admission. The retained page still gets its frame.
+        kotlin.context(TestBackend, Unit, Position(0.px, 0.px)) { root.component.render<Unit>() }
+        assertTrue(root.isClosed)
+        assertTrue(job.isActive)
+        assertFailsWith<IllegalStateException> { root.children.collect(page(root)) }
+        assertFailsWith<IllegalStateException> { overlay.build() }
+        assertFailsWith<IllegalStateException> { render(retained) }
+        root.children.remove(hostMount)
+
+        root.close()
+
+        assertEquals(listOf("stable", "local"), cleanups)
+        assertFalse(job.isActive)
+        assertFalse(notified)
+        assertTrue(root.children.isEmpty())
+        assertNull(root.state.focused)
+        assertNull(root.state.hovered)
+        assertFailsWith<IllegalStateException> { retained.build() }
+        hosted.dataStore.dispose()
+        assertEquals("hosted", cleanups.last())
     }
 }

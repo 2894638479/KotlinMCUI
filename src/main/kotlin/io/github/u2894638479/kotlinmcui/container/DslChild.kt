@@ -50,7 +50,7 @@ class DslChild internal constructor(private var component: DslComponent) {
         }
     }
 
-    private class GroupImpl private constructor(private val mutList: MutableList<DslChild>): Group, List<DslComponent> by mutList.mapView({it.component}){
+    internal class GroupImpl private constructor(private val mutList: MutableList<DslChild>): Group, List<DslComponent> by mutList.mapView({it.component}){
         constructor():this(mutableListOf())
         companion object {
             val empty = GroupImpl(object : AbstractMutableList<DslChild>() {
@@ -73,5 +73,7 @@ class DslChild internal constructor(private var component: DslComponent) {
         override fun remove(child: DslChild) {
             if(!mutList.remove(child)) error("DslChild.Group.remove: cannot find this element")
         }
+
+        fun clear() = mutList.clear()
     }
 }

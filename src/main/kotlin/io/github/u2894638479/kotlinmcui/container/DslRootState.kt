@@ -70,6 +70,12 @@ internal class DslRootState(
         onHoverChanged(value)
     }
 
+    /** Release identities held by the detached tree without broadcasting to it. */
+    fun clearFocusAndHover() {
+        focused = null
+        hovered = null
+    }
+
     /** Record the IME preedit state. Unlike focus and hover, this carries no notification. */
     fun setPreedit(info: PreeditInfo) {
         preedit = info

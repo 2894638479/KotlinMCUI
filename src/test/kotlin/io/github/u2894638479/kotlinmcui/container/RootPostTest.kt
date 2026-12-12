@@ -100,4 +100,24 @@ class RootPostTest {
 
         assertFalse(executed, "neither post should touch a closed tree")
     }
+
+    @Test
+    fun `beginClose skips queued posts before the session is disposed`() {
+        val resume = CountDownLatch(1)
+        executor.execute { resume.await() }
+        var executed = false
+        try {
+            root.post { executed = true }
+            root.beginClose()
+            root.post { executed = true }
+        } finally {
+            resume.countDown()
+        }
+
+        executor.submit {
+            assertTrue(root.isClosed)
+            assertFalse(executed)
+            root.close()
+        }.get(5, TimeUnit.SECONDS)
+    }
 }
