@@ -6,7 +6,7 @@ parent: Dev
 
 # 项目待办
 
-Core、Fabric、Web、Window 共用这份清单。成员发现问题、交付修复或收到反馈时，由主 agent 和对应负责人更新原条目。人工验收批次继续使用 Core 工作区的 `docs/temp/manual-test-queue.md`，其中保存本机启动器、已通知项目和逐版本反馈。[人工提测流程](testing.md#人工提测与积压)
+Core、Minecraft、Web、Window 共用这份清单。成员发现问题、交付修复或收到反馈时，由主 agent 和对应负责人更新原条目。人工验收批次继续使用 Core 工作区的 `docs/temp/manual-test-queue.md`，其中保存本机启动器、已通知项目和逐版本反馈。[人工提测流程](testing.md#人工提测与积压)
 
 ## 待进行的测试
 
@@ -21,6 +21,7 @@ Core、Fabric、Web、Window 共用这份清单。成员发现问题、交付修
 | V-005 | 已验证编译与重映射，待游戏验证 | 渲染与后端、运行时与输入 | Fabric 1.20.1 使用公开 Core alpha.33 和后端 alpha.20，在干净客户端核对安装前置。接入 OsuCraft 后按 O，验证选歌页按钮文字、点击、搜索、滚动和 Esc 返回；专服不安装 UI。不要把编译或无界面的工厂链接验证当作实机通过。关联 G-021。 |
 | V-006 | 待游戏验证 | 渲染与后端、运行时与输入 | 在 Core alpha.34 和 Fabric 1.20.1 后端 alpha.21 上验证。OsuCraft 不带 Java 桥，按 O 用 Core 的 `createScreen { … }.show()` 开页，向 Mod Menu 返回 `.screen as Screen` 打开配置。分别验证首次显示、子页返回与 Esc 回到游戏或原菜单，再打开应为新实例。[外部开页](../start/create-demo.md) |
 | V-007 | 待核对源码映射 | 渲染与后端 | OsuCraft 隔离工程用 Loom 1.17.21、`implementation(Core)` 和 `modRuntimeOnly(backend)` 时，Mercury 重映射后端源码报无法解析 `DslRootInput`。Core 主包包含该类。核对 IDE 导航和源码映射是否受影响，不以把后端放回编译类路径作为修复。 |
+| V-008 | 三个候选已构建，待分版本实机验证 | 主 agent、各版本移植负责人 | 用同一 Core alpha.34，分别安装后端 alpha.22 候选：Fabric 26.2、NeoForge 1.21.1 KFF、Forge 1.20.1 KFF。先核对正式环境的 Mixin、配置入口、文字与图片页、HUD、点击滚动和父子页返回再开。Fabric 另测加载后首帧、原版光标、中文预编辑及光环配置页两种开页方式；NeoForge 另测带纹理的三角形、渐变与连续截图写盘；Forge 另查混淆环境窗口回调。分别记录结果，不能用开发环境代替。关联 G-022、F-014。 |
 
 ## 待修的 Bug
 
