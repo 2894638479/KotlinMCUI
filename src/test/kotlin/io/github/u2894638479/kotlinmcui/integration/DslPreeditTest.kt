@@ -5,10 +5,14 @@ import io.github.u2894638479.kotlinmcui.container.DslScreen
 import io.github.u2894638479.kotlinmcui.integration.TestRoot
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
 import io.github.u2894638479.kotlinmcui.dsl.ui.EditableText
+import io.github.u2894638479.kotlinmcui.input.Key
+import io.github.u2894638479.kotlinmcui.input.KeyModifiers
 import io.github.u2894638479.kotlinmcui.input.PreeditInfo
 import io.github.u2894638479.kotlinmcui.prop.StableRW
+import io.github.u2894638479.kotlinmcui.prop.value
 import io.github.u2894638479.kotlinmcui.text.CodePoints
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.junit.jupiter.api.AfterEach
@@ -31,6 +35,7 @@ class DslPreeditTest {
     @AfterEach
     fun tearDown() {
         TestRoot.setFocus(null)
+        TestRoot.globalPreedit(PreeditInfo.empty)
         TestBackend.resetPreview()
         TestRuntime.restore(previousBackendProvider)
     }
@@ -50,7 +55,7 @@ class DslPreeditTest {
         }
     }
 
-    private fun composing() = PreeditInfo(listOf(CodePoints.Const("ni")), 0, 2)
+    private fun composing(text: String = "ni") = PreeditInfo(listOf(CodePoints.Const(text)), 0, text.length)
 
     @Test
     fun `a composition reaches the focused field`() {
@@ -60,6 +65,28 @@ class DslPreeditTest {
         TestRoot.globalPreedit(composing())
 
         assertFalse(TestRoot.preedit.isEmpty, "the composition is recorded")
+    }
+
+    @Test
+    fun `inline composition replaces only the selection in either direction`() {
+        for (direction in listOf(Key.RIGHT, Key.LEFT)) {
+            val text = editable("this text")
+            val screen = buildScreen { EditableText(stringProp = text, id = "box") }
+            TestRoot.setFocus(screen.children.single().identity)
+            context(KeyModifiers()) {
+                TestRoot.keyDown(Key.HOME, 0)
+                repeat(if (direction == Key.LEFT) 4 else 2) { TestRoot.keyDown(Key.RIGHT, 0) }
+            }
+            context(KeyModifiers(shift = true)) { repeat(2) { TestRoot.keyDown(direction, 0) } }
+            TestRoot.globalPreedit(composing("a"))
+            TestBackend.renderFrame(screen)
+            TestRoot.globalPreedit(composing())
+            assertEquals("thni text", text.value, "$direction")
+            TestRoot.globalPreedit(PreeditInfo.empty)
+            TestRoot.root.component.charTyped('你')
+            assertEquals("th你 text", text.value, "$direction")
+            TestBackend.resetPreview()
+        }
     }
 
     @Test

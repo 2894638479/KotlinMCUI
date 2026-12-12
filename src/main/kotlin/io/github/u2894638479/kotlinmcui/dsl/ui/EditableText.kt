@@ -203,9 +203,9 @@ fun EditableText(
             override fun globalPreedit(info: PreeditInfo) {
                 if (preeditSelfRendered && instance.isFocused) {
                     val text = info.toString()
-                    val cursor = editable.cursor2 ?: editable.cursor
+                    val start = editable.range?.first ?: editable.cursor
                     editable.insert(text)
-                    editable.cursor2 = cursor
+                    editable.cursor2 = start
                 }
             }
 
