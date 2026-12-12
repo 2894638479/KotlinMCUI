@@ -87,7 +87,7 @@ class PropertyScopeCancellationTest {
                 cached = local.cached(cacheKey, init = initialize)
             }
         }
-        root.children.collect(screen)
+        val mount = root.children.collect(screen)
         render(screen)
         val original = assertNotNull(cached)
         assertTrue(original.value.isActive)
@@ -101,6 +101,7 @@ class PropertyScopeCancellationTest {
         cacheKey = 2
         render(screen)
         assertFalse(original.value.isActive)
+        root.children.remove(mount)
         screen.close()
     }
 

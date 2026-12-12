@@ -133,7 +133,12 @@ internal class TestScreenFactory(private val root: () -> DslRoot) : DslRootScree
     override fun create(title: String, dslFunction: DslFunction): DslScreenHolder<Unit> {
         lastTitle = title
         return object : DslScreenHolder<Unit> {
-            private val store = DslDataStore(TestPlatform, root(), title, {}, dslFunction)
+            private val store = DslDataStore(TestPlatform, root(), title, { screen ->
+                if(mounted?.currentComponent() === screen) {
+                    unmount()
+                    screen.close()
+                }
+            }, dslFunction)
             // A real backend mounts in its own screen's lifecycle (the Minecraft Screen's added and
             // removed), which a headless fake does not have - showing is the only event it can hang
             // mounting on. A page that is never mounted is never built, and so never gets to fail.

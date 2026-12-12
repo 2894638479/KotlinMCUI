@@ -38,11 +38,29 @@ class DslScreen private constructor(
         },
     )
 
-    /** Release this screen's properties and hand control back to the backend. */
-    fun close() {
-        dataStore.dispose()
-        dataStore.onClose()
+    private var closed = false
+
+    /** Whether this screen has reached the end of its lifetime. */
+    val isClosed: Boolean get() = closed
+
+    /** Ask the host to close this screen. The host may decline and keep the screen alive. */
+    fun requestClose() {
+        checkOpen()
+        dataStore.root.checkOpen("requesting a screen close")
+        dataStore.onCloseRequest(this)
     }
+
+    /** End this unmounted screen on its root's thread, outside a frame. */
+    fun close() {
+        checkOpen()
+        check(!dataStore.root.isMounted(this)) {
+            "screen '${dataStore.title}' is still mounted: request its closure or unmount it before closing"
+        }
+        closed = true
+        dataStore.dispose()
+    }
+
+    internal fun checkOpen() = check(!closed) { "screen '${dataStore.title}' is closed" }
 
     init { instance = this }
 
@@ -51,6 +69,7 @@ class DslScreen private constructor(
 
     override fun build() {
         dataStore.root.checkOpen("building a screen")
+        checkOpen()
         buildTree()
     }
 
@@ -143,10 +162,13 @@ class DslScreen private constructor(
 
     /** Called after either the screen or its root has admitted the frame. */
     context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
-    internal fun <RP> renderFrame() = dataStore.frame { buildFinish ->
-        buildTree()
-        buildFinish()
-        delegate.render()
+    internal fun <RP> renderFrame() {
+        checkOpen()
+        dataStore.frame { buildFinish ->
+            buildTree()
+            buildFinish()
+            delegate.render()
+        }
     }
 
     /**

@@ -111,7 +111,7 @@ class PropertyScopeSharingTest {
             second = b.value
             Spacer(Modifier.size(10.px, 10.px), "spacer")
         }
-        root.children.collect(screen)
+        val mount = root.children.collect(screen)
         render(screen)
 
         val runningFirst = assertNotNull(first)
@@ -120,6 +120,7 @@ class PropertyScopeSharingTest {
         assertTrue(runningFirst.isActive, "the coroutines run while the screen is open")
         assertTrue(runningSecond.isActive)
 
+        root.children.remove(mount)
         screen.close()
 
         assertFalse(runningFirst.isActive, "releasing the screen cancels the scope its entries shared")

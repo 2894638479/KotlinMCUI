@@ -145,7 +145,7 @@ class DslRoot(
         rawChildren.clear()
         state.clearFocusAndHover()
         try {
-            screens.forEach { if(it.dataStore.root === this) it.dataStore.dispose() }
+            screens.forEach { if(it.dataStore.root === this) it.close() }
         } finally {
             sessionScope.cancel()
             sessionPropertyMap.values.forEach { it.onClear() }
@@ -159,10 +159,12 @@ class DslRoot(
 
     private val rawChildren = DslChild.GroupImpl()
 
-    private fun checkMountOwner(child: DslComponent) {
-        if(child is DslScreen) check(child.dataStore.root === this) {
-            "screen '${child.dataStore.title}' belongs to another root"
-        }
+    internal fun isMounted(screen: DslScreen): Boolean = rawChildren.any { it === screen }
+
+    private fun checkMount(child: DslComponent) {
+        if(child !is DslScreen) return
+        check(child.dataStore.root === this) { "screen '${child.dataStore.title}' belongs to another root" }
+        child.checkOpen()
     }
 
     private fun DslChild.Group.collectMounted(child: DslComponent) = collect(child).also {
@@ -185,13 +187,13 @@ class DslRoot(
             val factory = screenFactory
             require(factory != null) { "this root cannot hold screens: it was built without a screen factory" }
             val overlay = factory.create("Dsl Overlay") { DslEntryLoader.overlays() }.dslScreen
-            checkMountOwner(overlay)
+            checkMount(overlay)
             rawChildren.collectMounted(overlay)
         }
         object : DslChild.Group, List<DslComponent> by rawChildren {
             override fun collect(child: DslComponent): DslChild {
                 checkOpen("mounting a screen")
-                checkMountOwner(child)
+                checkMount(child)
                 return rawChildren.collectMounted(child)
             }
 
@@ -199,7 +201,7 @@ class DslRoot(
                 if(list.isEmpty()) return
                 checkOpen("mounting a screen")
                 val batch = list.toList()
-                batch.forEach(::checkMountOwner)
+                batch.forEach(::checkMount)
                 batch.forEach { rawChildren.collectMounted(it) }
             }
 

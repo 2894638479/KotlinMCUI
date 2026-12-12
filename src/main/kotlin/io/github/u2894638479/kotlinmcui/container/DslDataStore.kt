@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * - [localLifeScope]: one **frame** - a property not read this frame is disposed at its end
  * - [stableLifeScope]: one **screen** - survives frames in which the declaring code did not run,
- *   released by [dispose] when the screen closes
+ *   released by [DslScreen.close]
  * - [sessionLifeScope]: one **root** - shared by every screen mounted there, cleaned and emptied by
  *   `root.close()`; this is the scope for state that one screen sets and another reads
  * - [staticLifeScope]: the **process** - never released
@@ -36,7 +36,8 @@ class DslDataStore(
     /** The root this screen belongs to. Drawing, input, screens and per-output helpers all come from it. */
     val root: DslRoot,
     val title:String,
-    val onClose:()-> Unit,
+    /** The host decides whether to end the requesting screen. */
+    internal val onCloseRequest: (DslScreen) -> Unit,
     dslFunction: DslFunction
 ): DslScaleContext {
     /**
@@ -132,7 +133,7 @@ class DslDataStore(
      *
      * The static scope is process-wide and is deliberately left alone.
      */
-    fun dispose() {
+    internal fun dispose() {
         stableLifeScope.clear()
         localLifeScope.clear()
     }

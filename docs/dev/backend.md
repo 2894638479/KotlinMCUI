@@ -75,7 +75,7 @@ val root = DslRoot(input, renderer, screenFactory, rootUtils)
 只有整个输出结束时才关停 Root。普通换页、返回、最小化窗口都不关停 Root。没有额外页面需要清理时，宿主可以在会话线程、帧外直接调用 `root.close()`。需要跨线程发起或保留了页面栈的宿主按下面的顺序执行：
 
 1. **停止接受新工作**：调用 `root.beginClose()`，可以从其他线程发起。`root.isClosed` 从这时起就为 `true`，不代表资源已清理完毕。Root 拒绝新帧、挂载和设置焦点，仍允许卸载。也不能绕过 Root 直接对 Screen 发起新的构建或绘制。
-2. **宿主清栈**：等当前帧退出，在会话线程从栈顶到栈底移除页面，卸载仍挂载的页面并对每个实例调用一次 `dataStore.dispose()`。不调用 `dslScreen.close()`，因为此时不需要通知宿主返回，更不应重新挂载父页。已经卸载、只由宿主持有的页面，Core 无法从挂载树找到。
+2. **宿主清栈**：等当前帧退出，在会话线程从栈顶到栈底移除页面，卸载仍挂载的页面并对每个实例调用一次 `dslScreen.close()`。这是销毁，不走返回请求，也不重新挂载父页。已经卸载、只由宿主持有的页面，Core 无法从挂载树找到。
 3. **释放剩余资源**：在同一线程调用 `root.close()`。Core 记下剩余的直属 Screen（包括已创建的 Overlay），清空挂载关系和焦点、悬停身份，按实例释放这些页面，最后取消 `sessionScope` 并清理 `session` 属性。之后也不能卸载。重复调用 Root 的关闭方法不会重复清理；这不意味着可以重复调用 Screen 的 `close()`。
 
 例如 A 打开 B、B 打开 C 后，Web 和 Window 按 C、B、A 的顺序清栈，Core 再释放 Overlay。Web 在收到停止请求时先调用 `beginClose()`，清理交给帧线程；Window 在 EDT 上完成这两步。帧循环、事件源和执行器仍由宿主管理，不能先停掉执行清理的线程。Fabric 1.20.1 的页面切换不走这条路径。
@@ -117,7 +117,7 @@ fun renderQuad(
 ```kotlin
 showScreen(title) { /* DSL */ }
 // 等价于
-root.screenFactory.create(title) { /* DSL */ }.show()
+checkNotNull(root.screenFactory).create(title) { /* DSL */ }.show()
 ```
 
 `create()` 构造 `DslDataStore(utils, root, …)`，其中又构造 `DslScreen`。根惰性调用一次 `create("Dsl Overlay") { ... }`，取得 `dslScreen` 后直接挂载，挂载时写入与普通 Screen 相同的焦点和悬停状态引用。初始化时只取 `dslScreen`，所以 `create()` 须把注册、着色器初始化等可见副作用留到宿主管理的后续阶段。
@@ -134,7 +134,15 @@ root.screenFactory.create(title) { /* DSL */ }.show()
 
 根节点的 `mouseDown` 会先根据命中结果转移焦点，然后**仍然**把事件向下传递——点击既是焦点操作也是普通事件。
 
-`dslScreen.close()` 先清理该页的 `local` 和 `stable`，再调用 `dataStore.onClose`。这是**指定页面已经关闭**的通知，不是请宿主再关一次。宿主处理 Esc 时应先决定是否结束当前页：要结束才调用一次 `close()`；只最小化或拒绝返回就不调用。收到通知时只处理对应页的卸载与导航，不再调用它的 `close()`。打开子页时，父页只临时卸载，保留状态。[组件模型](component.md)
+### 页面关闭
+
+**请求关闭与销毁是两件事。** DSL 的 `closeScreen()` 调用所属页面的 `requestClose()`，由 `DslDataStore` 构造时传入的 `onCloseRequest: (DslScreen) -> Unit` 接收。参数是发起请求的实例，不能把它当成无条件弹出当前栈顶的命令。宿主的返回键也应复用相同的判断。
+
+- **拒绝**：不卸载、不清理。Web 保留唯一的底页，Window 收起窗口。下一帧仍能使用原来的属性和任务。
+- **接受**：宿主在会话线程、帧外解除该页的挂载和导航引用，对该实例调用一次 `close()`。它只终止页面并清理属性，不回调宿主。关闭隐藏页不能误关当前页。
+- **临时隐藏**：打开子页只卸载父页，返回时挂回同一个父页。真正关闭的实例不能再构建、绘制、挂载或重复关闭。重新进入应再次 `create()`，不要复用旧 holder。
+
+后端迁移时，将旧的关闭后通知 `onClose` 改为上面的请求处理函数。不能只做导航而漏掉接受后的 `close()`，也不能在拒绝前先释放属性。`DslDataStore` 构造签名已变，后端须与新 Core 配套编译。
 
 `dataStore.pauseGame` 默认为 `true`，是否使用由后端决定。
 

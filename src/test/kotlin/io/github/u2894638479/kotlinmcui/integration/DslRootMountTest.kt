@@ -305,11 +305,14 @@ class DslRootMountTest {
         assertEquals(listOf("stable", "local"), cleanups)
         assertFalse(job.isActive)
         assertFalse(notified)
+        assertTrue(retained.isClosed)
+        assertTrue(overlay.isClosed)
         assertTrue(root.children.isEmpty())
         assertNull(root.state.focused)
         assertNull(root.state.hovered)
         assertFailsWith<IllegalStateException> { retained.build() }
-        hosted.dataStore.dispose()
+        assertFalse(hosted.isClosed)
+        hosted.close()
         assertEquals("hosted", cleanups.last())
     }
 }

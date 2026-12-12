@@ -85,9 +85,10 @@ typealias DslFunction = context(DslContext) () -> Unit
 | `collect(component)` / `remove(child)` | 手动增删子节点 |
 | `translate(string, vararg args)` | 通过进程发布的 `dslUtils` 取翻译，缺失时回退为原文 |
 | `showScreen(title, function)` | 通过执行上下文所属 Root 的工厂创建并展示 Screen |
+| `closeScreen()` | 向宿主请求关闭所属 Screen，宿主可拒绝 |
 | `localImage(file)` / `remoteImage(url)` / `imageResource(location, w, h)` | 构造图像引用 |
 
-`DslExecuteContext` 向属性初始化与内建事件回调提供 `DslDataStore`。点击可以先修改已捕获的属性，下一帧由同一身份的声明取回新值；也可以调用 `showScreen`，或由 `closeScreen` 释放所属 Screen 的属性并通知宿主返回。挂载、卸载与切页由宿主完成，见[身份与属性](identity)。
+`DslExecuteContext` 向属性初始化与内建事件回调提供 `DslDataStore`。点击可以修改已捕获的属性，下一帧由同一身份的声明取回新值。开关页面应在输入回调等帧外时机执行，不要在属性初始化器中切换正在构建的树。`closeScreen()` 只发出请求，能否返回由[宿主判断](backend.md#页面关闭)。
 
 ## 颜色作用域
 主题色是构建期概念。组件在自己的构造表达式里读取 `Color.WHITE.mixed` 把它**立刻求解成一个普通 `Color` 值**并保存；渲染阶段不再做任何颜色运算。所以颜色不是响应式的——`withColor` 换色只影响当帧新建的组件树，而树本来就每帧重建，因此实际表现仍然是即时生效。
