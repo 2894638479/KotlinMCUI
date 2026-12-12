@@ -6,39 +6,35 @@ parent: Start
 
 # 创建项目
 
-在[fabric](https://fabricmc.net/develop/)/[forge](https://docs.minecraftforge.net/)/[neoforge](https://docs.neoforged.net/)或其它加载器的官网创建一个`kotlin`项目。
+下面以 **Minecraft 1.20.1 / Fabric 客户端**为例。先创建使用 Kotlin 和 Loom 的 Fabric 工程。Core 和后端独立编号，但必须配套；其他 Minecraft 版本不要直接套用这组版本号。
 
-## 添加`maven`仓库
-以`gradle`构建系统（`groovy dsl`）为示例。在`repositories`块中添加：
-```groovy
+## 编译依赖
+
+在 `build.gradle.kts` 中加入：
+
+```kotlin
 repositories {
-    maven { url "https://jitpack.io" }
+    maven("https://jitpack.io")
 }
-```
-## 添加依赖
-在`dependencies`中添加本模组作为依赖：
-```groovy
+
 dependencies {
-    implementation "com.github.2894638479:KotlinMCUI:v1.0.0-alpha.32"
-    modImplementation "com.github.2894638479:KotlinMCUI-backend:v1.0.0-alpha.19-fabric-26.2"
+    implementation("com.github.2894638479:KotlinMCUI:v1.0.0-alpha.33")
+    modImplementation("com.github.2894638479:KotlinMCUI-backend:v1.0.0-alpha.20-fabric-1.20.1")
 }
 ```
-上面示例用的是当前维护的分支`fabric-26.2`（Minecraft `26.2`、Fabric、Java 25）。另一个维护中的分支是`fabric-1.20.1`（Minecraft `1.20.1`、Fabric、Java 17），它上面的版本号与这里不同，要取该分支上成对发布过的版本。切换到其它分支时两个版本号必须一起换成该分支上成对发布过的版本，因为后端对核心库的依赖是精确版本，不匹配会在加载时直接报依赖不满足。其它Minecraft版本的分支不再更新；各分支上发布过哪些版本见上面的JitPack徽章。如果不是`fabric`，要用`implementation`代替`modImplementation`。
 
-核心库不会把自己的运行期依赖带进你的工程：`slf4j-api`、`fastutil`、`kotlinx-coroutines-core`、`kotlinx-serialization-core`/`-json` 都由平台提供（Minecraft 自带前两个，Fabric Language Kotlin 内嵌后三个），它们在核心库的元数据里只对**编译期**可见。所以如果你在纯 JVM 环境（比如只写单元测试）里用到出现在公开签名中的成员——`dslLogger`、收 `CoroutineScope` 的回调、收 `StringFormat` 的配置工具——需要自己把它们加进依赖。
+以上只列 UI 相关坐标。保留项目本身的 Minecraft、映射、Fabric Loader、Fabric API 和 Fabric Language Kotlin 依赖。后端包含游戏类引用，由 Loom 重映射。固定两个完整的 tag，包括开头的 `v`；不要依赖分支快照或各自的最新版。
 
-核心库也不限定 Minecraft 版本、加载器与环境：元数据里不写游戏版本区间、不认某个具体加载器，`java` 要求是 8 及以上。它对**后端**是硬依赖，因为 Kotlin 运行时由后端挑选提供（Fabric 上是 Fabric Language Kotlin，Forge/NeoForge 上是 Kotlin for Forge 或 KotlinLangForge）；服务端也可以有服务端专用的后端。**某个环境能不能用，取决于有没有对应的后端**——同一个核心库 jar 可以配任何加载器、任何游戏版本的后端。
+## 客户端安装
 
-适配情况查看：
+- Minecraft 1.20.1、Java 17、Fabric Loader ≥ 0.19.5。
+- Fabric API（1.20.1 版）、Fabric Language Kotlin ≥ `1.14.1+kotlin.2.4.20`。Mod Menu 可选。
+- [Core 1.0.0-alpha.33](https://github.com/2894638479/KotlinMCUI/releases/tag/v1.0.0-alpha.33) 和 [后端 1.0.0-alpha.20+fabric+1.20.1](https://github.com/2894638479/KotlinMCUI-backend/releases/tag/v1.0.0-alpha.20-fabric-1.20.1)。各下载一个运行 jar，不要安装 `-sources.jar`。
 
-[KotlinMCUI source](https://github.com/2894638479/KotlinMCUI/)
+在 `fabric.mod.json` 声明依赖时用模组 ID 和 **jar 内版本**，不是 Maven 的 tag。Core 的 ID 是 `kotlinmcui`，后端是 `kotlinmcuibackend`。后端要求精确的 Core 版本；旧版后端即使能加载，也不能用来调用新版 API。
 
-[![KotlinMCUI JitPack Status](https://jitpack.io/v/2894638479/KotlinMCUI.svg)](https://jitpack.io/#2894638479/KotlinMCUI)
+如果同一业务模组还要在专用服务端运行、只在客户端使用 UI，请把 UI 类和入口隔离在客户端，不要给整个通用模组添加服务端也必须满足的 UI 依赖。GUI 入口登记在 `src/main/resources/META-INF/kotlinmcui/entries`，例如 `com.example.SettingsPage client`。可选 UI 还需要在缺少依赖时避免加载引用 UI 类的代码。
 
-[KotlinMCUI backend source](https://github.com/2894638479/KotlinMCUI-backend/)
+## 非游戏环境
 
-[![KotlinMCUI JitPack Status](https://jitpack.io/v/2894638479/KotlinMCUI-backend.svg)](https://jitpack.io/#2894638479/KotlinMCUI-backend)
-## loader中的依赖
-在`fabric.mod.json`或`mods.toml`等文件中添加依赖。具体到对应加载器官网了解。
-
-安装时要同时放入`kotlinmcui`与`kotlinmcuibackend`两个模组，后端会精确校验核心库的版本。你自己的模组只依赖`kotlinmcui`就够了。
+Core 的目标是 Java 8 字节码，使用时仍需要对应平台提供运行环境。游戏中 SLF4J 和 fastutil 来自 Minecraft，Kotlin、协程和序列化库由语言加载器提供。纯 JVM 测试须自行补足运行时依赖；不要把这些库重复打进游戏模组。

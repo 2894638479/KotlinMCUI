@@ -1,6 +1,9 @@
+import me.modmuss50.mpp.PublishModTask
+
 plugins {
     kotlin("jvm")
     `java-library`
+    `maven-publish`
     id("org.jetbrains.kotlin.plugin.serialization")
     id("me.modmuss50.mod-publish-plugin") version "2.2.1"
 }
@@ -103,6 +106,7 @@ tasks.processResources {
     val map = mapOf(
         "license" to license,
         "mod_version" to mod_version,
+        "fabric_backend_min_version" to gradleProperty("fabric_backend_min_version"),
         "mod_id" to mod_id,
         "mod_name" to mod_name,
         "mod_description" to mod_description,
@@ -122,29 +126,36 @@ tasks.processResources {
 }
 
 
-// The tag this build publishes under. A tag build takes it from the ref; a local build only needs a
-// name, because the release workflow is the only publisher now - nothing publishes from a branch push.
 val versionTag = "v$mod_version"
-val releaseTag = providers.environmentVariable("GITHUB_REF_NAME").orNull?.takeIf { it.isNotBlank() }
-    ?: versionTag
 
-tasks.register("assertReleaseTag") {
-    group = "publishing"
-    description = "Fails unless the tag being built is the version in gradle.properties."
-    doLast {
-        val ref = providers.environmentVariable("GITHUB_REF_NAME").orNull
-            ?: error("GITHUB_REF_NAME is not set: this task runs in the release workflow, on a tag")
-        // Against the version, not against releaseTag: releaseTag is read from this same variable, so
-        // comparing the two would only prove the variable equals itself.
-        check(ref == versionTag) {
-            "the tag '$ref' does not match '$versionTag', which is the version in gradle.properties"
+// Use the same coordinates in the isolated release check and on JitPack.
+publishing {
+    publications {
+        create<MavenPublication>("core") {
+            groupId = "com.github.2894638479"
+            artifactId = archives_base_name
+            version = versionTag
+            from(components["java"])
         }
     }
 }
 
-val changelogText = layout.projectDirectory.file("CHANGELOG.md").asFile
-    .takeIf { it.isFile }?.readText()?.trim().orEmpty()
-    .ifEmpty { "no changelog." }
+val changelogText = file("CHANGELOG.md").readText()
+    .substringAfter("## $versionTag\n", "").substringBefore("\n## ").trim()
+
+val assertReleaseTag = tasks.register("assertReleaseTag") {
+    group = "publishing"
+    description = "Fails unless the tag being built is the version in gradle.properties."
+    doLast {
+        val ref = providers.environmentVariable("GITHUB_REF").orNull
+        check(ref == "refs/tags/$versionTag") { "expected refs/tags/$versionTag, got $ref" }
+        check(changelogText.isNotBlank()) { "missing release notes for $versionTag" }
+    }
+}
+
+tasks.withType<PublishModTask>().configureEach {
+    dependsOn(assertReleaseTag)
+}
 
 publishMods {
     file = tasks.jar.get().archiveFile
@@ -157,15 +168,16 @@ publishMods {
         else -> STABLE
     }
     displayName = "KotlinMCUI $mod_version"
-    modLoaders.addAll("fabric","forge","neoforge")
+    // Storefronts list installable pairs, not every game version the platform-neutral jar could support.
+    modLoaders.add("fabric")
 
     modrinth {
         accessToken = providers.environmentVariable("MODRINTH_TOKEN")
         projectId = "q8Q5ZFT7"
         requires("kotlinmcui-backend")
         minecraftVersionRange {
-            start = "1.14"
-            end = "latest"
+            start = "1.20.1"
+            end = "1.20.1"
         }
     }
     curseforge {
@@ -175,14 +187,14 @@ publishMods {
         client = true
         server = false
         minecraftVersionRange {
-            start = "1.14"
-            end = "latest"
+            start = "1.20.1"
+            end = "1.20.1"
         }
     }
     github {
         accessToken = providers.environmentVariable("GITHUB_TOKEN")
         repository = "2894638479/KotlinMCUI"
         commitish = providers.environmentVariable("GITHUB_SHA").orNull ?: "master"
-        tagName = releaseTag
+        tagName = versionTag
     }
 }

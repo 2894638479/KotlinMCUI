@@ -22,11 +22,14 @@ on:
 
 jobs:
   manual-run:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.inputs.branch }}
+          persist-credentials: false
       - name: validate gradle wrapper
         uses: gradle/actions/wrapper-validation@v6
       - name: Set up JDK
@@ -37,4 +40,8 @@ jobs:
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
       - name: Execute Gradle Task
-        run: ./gradlew ${{ github.event.inputs.task_name }}
+        env:
+          GRADLE_TASKS: ${{ github.event.inputs.task_name }}
+        run: |
+          read -ra tasks <<< "$GRADLE_TASKS"
+          ./gradlew "${tasks[@]}"

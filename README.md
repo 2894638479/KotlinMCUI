@@ -18,6 +18,7 @@
 ## 一个简单的例子
 
 ```kotlin
+context(_: DslExecuteContext)
 fun myScreen() = showScreen("示例") {
     Column {
         Text { "你好，世界！".emit() }
@@ -40,28 +41,21 @@ fun myScreen() = showScreen("示例") {
 
 ## 快速开始
 
-在 `build.gradle.kts` 中添加依赖：
+以 Fabric 1.20.1 客户端为例，在使用 Loom 的 `build.gradle.kts` 中添加配套依赖：
 
 ```kotlin
 repositories {
     maven("https://jitpack.io")
 }
 dependencies {
-    implementation("com.github.2894638479:KotlinMCUI:$version")
+    implementation("com.github.2894638479:KotlinMCUI:v1.0.0-alpha.33")
+    modImplementation("com.github.2894638479:KotlinMCUI-backend:v1.0.0-alpha.20-fabric-1.20.1")
 }
 ```
 
-然后创建一个后端入口（以 Fabric 为例）：
+客户端同时安装 Core、配套后端、Fabric API 和 Fabric Language Kotlin。平台初始化由后端负责，业务入口注册在 `META-INF/kotlinmcui/entries`。详见[创建项目](docs/start/create-project.md)。
 
-```kotlin
-class MyMod : ClientModInitializer {
-    override fun onInitializeClient() {
-        dslBackendProvider = { MyBackend }
-    }
-}
-```
-
-完整教程请参阅 [文档](https://2894638479.github.io/KotlinMCUI/)。
+**alpha.33 与旧后端不兼容。** 其他 Minecraft 版本请保持原来的配套版本，不要单独升级 Core。
 
 ## 组件一览
 

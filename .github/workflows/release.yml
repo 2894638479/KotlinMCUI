@@ -19,6 +19,8 @@ jobs:
     steps:
       - name: checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: validate gradle wrapper
         uses: gradle/actions/wrapper-validation@v6
       - name: setup jdk
@@ -30,8 +32,8 @@ jobs:
         run: chmod +x ./gradlew
       # The tag is the version, and the version is in gradle.properties. Refusing to publish when
       # they disagree keeps the two from drifting into "the jar says one thing, the tag another".
-      - name: the tag and the version must agree
-        run: ./gradlew assertReleaseTag
+      - name: verify tag, release notes, tests and Maven publication
+        run: ./gradlew assertReleaseTag build publishToMavenLocal
       - name: publish
         run: ./gradlew publishMods
         env:

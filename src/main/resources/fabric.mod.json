@@ -21,6 +21,6 @@
         "fabricloader": "*",
         "minecraft": "*",
         "java": ">=8",
-        "kotlinmcuibackend": "*"
+        "kotlinmcuibackend": ">=${fabric_backend_min_version}"
     }
 }
