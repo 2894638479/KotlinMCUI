@@ -225,8 +225,8 @@ fun Scroller.scroll(value: Double): Double {
 /**
  * Scroll to the start, middle or end of the whole content.
  *
- * [Align.LOW] goes to the first item, [Align.HIGH] to the last, and [Align.MID]
- * centres the item halfway through the list.
+ * [Align.LOW] and [Align.HIGH] scroll to the content boundaries. [Align.MID]
+ * centres the item halfway through the list within those bounds.
  */
 fun Scroller.scrollTo(align: Align) {
     var idx = scrollIndex
@@ -250,23 +250,16 @@ fun Scroller.scrollTo(align: Align) {
 }
 
 /**
- * Scroll so that item [index] is aligned according to [align].
+ * Scroll so that item [index] is aligned according to [align], within the scroll bounds.
  * May load intermediate items in lazy mode.
  */
 fun Scroller.scrollTo(index: Int, align: Align) {
     if (index !in items.indices) return
-    rawScroll = itemStart(index)
-
-    when (align) {
-        Align.LOW -> {}
-        Align.MID -> {
-            scrollTo(index, Align.LOW)
-            scroll(-(high - low - items[index].size).unscaled / 2)
-        }
-        Align.HIGH -> {
-            scrollTo(index, Align.LOW)
-            scroll(-(high - low - items[index].size).unscaled)
-        }
+    val start = itemStart(index)
+    rawScroll = when (align) {
+        Align.LOW -> start
+        Align.MID -> start - (size - items[index].size).unscaled / 2
+        Align.HIGH -> start - (size - items[index].size).unscaled
     }
     updateScroll()
 }

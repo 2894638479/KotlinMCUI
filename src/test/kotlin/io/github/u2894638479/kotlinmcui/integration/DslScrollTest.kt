@@ -139,6 +139,35 @@ class DslScrollTest {
     }
 
     @Test
+    fun `aligning a final short item keeps it in view`() {
+        for (lazy in listOf(false, true)) {
+            lateinit var scrollerProp: StableRW<Scroller>
+            val screen = buildScreen {
+                scrollerProp = local { Scroller.empty }
+                val display = local { 0.0 }
+                val viewport = Modifier.size(80.px, 50.px)
+                val items: DslFunction = {
+                    Spacer(Modifier.size(80.px, 100.px), id = "first")
+                    Spacer(Modifier.size(80.px, 10.px), id = "last")
+                }
+                if (lazy) LazyColumn(viewport, scrollerProp, display, function = items)
+                else ScrollableColumn(viewport, scrollerProp, display, function = items)
+            }
+            for (align in listOf(Align.MID, Align.HIGH)) {
+                val target = screen.children.single().children.last().identity
+                scrollerProp.value.scrollTo(target, ScrollConstraint.AlignTo(align))
+                assertEquals(60.0, scrollerProp.value.rawScroll, "lazy=$lazy, align=$align")
+                TestBackend.renderFrame(screen)
+                val list = screen.children.single()
+                assertEquals(list.rect.bottom, list.children.last().rect.bottom)
+                scrollerProp.value.scrollTo(Align.LOW)
+            }
+            scrollerProp.value.scrollTo(Align.MID)
+            assertEquals(60.0, scrollerProp.value.rawScroll, "whole-list MID, lazy=$lazy")
+        }
+    }
+
+    @Test
     fun `lazy scrolling uses the scale of the list declaration`() {
         lateinit var scrollerProp: StableRW<Scroller>
         val screen = buildScreen {
