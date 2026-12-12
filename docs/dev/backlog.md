@@ -21,7 +21,6 @@ Core、Minecraft、Web、Window 共用这份清单。成员发现问题、交付
 | V-005 | 已验证编译与重映射，待游戏验证 | 渲染与后端、运行时与输入 | Fabric 1.20.1 使用公开 Core alpha.33 和后端 alpha.20，在干净客户端核对安装前置。接入 OsuCraft 后按 O，验证选歌页按钮文字、点击、搜索、滚动和 Esc 返回；专服不安装 UI。不要把编译或无界面的工厂链接验证当作实机通过。关联 G-021。 |
 | V-006 | 待游戏验证 | 渲染与后端、运行时与输入 | 在 Core alpha.34 和 Fabric 1.20.1 后端 alpha.21 上验证。OsuCraft 不带 Java 桥，按 O 用 Core 的 `createScreen { … }.show()` 开页，向 Mod Menu 返回 `.screen as Screen` 打开配置。分别验证首次显示、子页返回与 Esc 回到游戏或原菜单，再打开应为新实例。[外部开页](../start/create-demo.md) |
 | V-007 | 待核对源码映射 | 渲染与后端 | OsuCraft 隔离工程用 Loom 1.17.21、`implementation(Core)` 和 `modRuntimeOnly(backend)` 时，Mercury 重映射后端源码报无法解析 `DslRootInput`。Core 主包包含该类。核对 IDE 导航和源码映射是否受影响，不以把后端放回编译类路径作为修复。 |
-| V-008 | 三端普通客户端已走查，部分场景待验 | 主 agent、各版本移植负责人 | PortableMC 安装 Core alpha.34 和后端 alpha.22 候选。Fabric 26.2、NeoForge 1.21.1 KFF、Forge 1.20.1 KFF 都从模组列表配置进入，检查文字、图像、容器、滚轮、父子页计数和逐层返回。Fabric 的 T-008 原定项目已由开发者验收，另报 G-029；NeoForge 核对渐变、原生物品及重开；Forge 验证重映射后的窗口回调。待验：世界内 HUD，Fabric 配套光环配置页两种开页方式，NeoForge 带纹理的三角形及连续调用截图接口写盘。实机用 F2 连拍不等于接口连拍。关联 G-022、F-014。 |
 
 ## 待修的 Bug
 
@@ -76,6 +75,7 @@ Core、Minecraft、Web、Window 共用这份清单。成员发现问题、交付
 
 | 编号 | 结论 |
 | --- | --- |
+| V-008 | Agent 实机验证完成。PortableMC 安装 Core alpha.34 与后端 alpha.22 候选：Fabric 26.2 `ffe4dc4`、NeoForge 1.21.1 KFF `202f168`、Forge 1.20.1 KFF `d636e2d`。三端走查普通页面、滚动与父子返回；单人世界开启叠加层、保存重进和关闭后原版 HUD 正常。NeoForge 验证带纹理三角形、反向 UV 和两次串行截图写盘。Fabric 上 Halo 的隔离副本选用已有 alpha.34 适配器，两种入口均能开页、关闭保存并恢复 HUD，不代表 Halo 默认构建已迁移。开发者验收范围见 T-008、T-011；发行站依赖与安装另见 G-022、F-014。 |
 | G-001 | Fabric 普通页面随鼠标位置出现全屏绿色。Core `03f0436` 配 Fabric `c2abd3f` 修复后获开发者确认；回退基线 Core `f8d1a91` 配 Fabric `a7a7fa2` 也已人工通过。对应版本、操作与反馈保留在人工队列。 |
 | G-002 | 已关闭：复现违反[布局调用契约](layout.md#布局顺序)。在 T-006 的 Core 产物上，将已纵排的 `LateBox` 从 100 px 改宽至 30 px 并同帧再次纵排，子项仍宽 100 px。开发者确认不支持这种重复调用，不修改 `LateBox`；旧 `LazyRow` 提前纵排的问题已由 F-001 在调用方修复。 |
 | G-003 | 已修复（Core JAR `b584386c290d`）。主树 `LateBox` 纵排期间声明的普通 Overlay 进入同帧首批。用同一 Window 后端对照：旧 Core 抛出 `undefined overlays`，修复版浮层贴合最终锚点，重叠处的像素和点击均由先登记的浮层优先。[浮层收集与层序](containers.md#overlay) |
