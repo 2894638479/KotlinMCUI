@@ -10,6 +10,8 @@ import io.github.u2894638479.kotlinmcui.entry.DslEntryLoader
 import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.math.rect.MutRect
 import io.github.u2894638479.kotlinmcui.prop.PropertyLifeScope
+import io.github.u2894638479.kotlinmcui.util.tryCleanup
+import io.github.u2894638479.kotlinmcui.util.withFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -144,17 +146,27 @@ class DslRoot(
         val screens = rawChildren.filterIsInstanceTo(linkedSetOf<DslScreen>())
         rawChildren.clear()
         state.clearFocusAndHover()
-        try {
-            screens.forEach { if(it.dataStore.root === this) it.close() }
-        } finally {
-            sessionScope.cancel()
-            sessionPropertyMap.values.forEach { it.onClear() }
-            sessionPropertyMap.clear()
+        var failure: Throwable? = null
+        for(screen in screens) {
+            if(screen.dataStore.root !== this || screen.isClosed) continue
+            failure = try {
+                screen.close(failure)
+            } catch(other: Throwable) {
+                failure.withFailure(other)
+            }
         }
+        failure = failure.tryCleanup { sessionScope.cancel() }
+        for(entry in sessionPropertyMap.values) failure = failure.tryCleanup { entry.onClear() }
+        sessionPropertyMap.clear()
+        failure?.let { throw it }
     }
 
     internal fun checkOpen(what: String) {
         check(!isClosed) { "this root is closed: $what is not available after shutdown begins" }
+    }
+
+    internal fun checkPropertyCreation() {
+        check(closeState.get() != CloseState.CLOSED) { "this root is closed: cannot create a property" }
     }
 
     private val rawChildren = DslChild.GroupImpl()

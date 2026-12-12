@@ -52,12 +52,16 @@ class DslScreen private constructor(
 
     /** End this unmounted screen on its root's thread, outside a frame. */
     fun close() {
+        close(null)?.let { throw it }
+    }
+
+    internal fun close(primary: Throwable?): Throwable? {
         checkOpen()
         check(!dataStore.root.isMounted(this)) {
             "screen '${dataStore.title}' is still mounted: request its closure or unmount it before closing"
         }
         closed = true
-        dataStore.dispose()
+        return dataStore.dispose(primary)
     }
 
     internal fun checkOpen() = check(!closed) { "screen '${dataStore.title}' is closed" }

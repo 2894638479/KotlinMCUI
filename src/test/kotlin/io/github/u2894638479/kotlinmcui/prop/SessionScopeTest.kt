@@ -3,9 +3,13 @@ package io.github.u2894638479.kotlinmcui.prop
 import io.github.u2894638479.kotlinmcui.container.DslDataStore
 import io.github.u2894638479.kotlinmcui.container.DslRoot
 import io.github.u2894638479.kotlinmcui.container.DslScreen
+import io.github.u2894638479.kotlinmcui.context.DslIdContext
 import io.github.u2894638479.kotlinmcui.dsl.DslFunction
+import io.github.u2894638479.kotlinmcui.dsl.local
 import io.github.u2894638479.kotlinmcui.dsl.session
+import io.github.u2894638479.kotlinmcui.dsl.stable
 import io.github.u2894638479.kotlinmcui.dsl.ui.Spacer
+import io.github.u2894638479.kotlinmcui.identity.DslId
 import io.github.u2894638479.kotlinmcui.integration.TestBackend
 import io.github.u2894638479.kotlinmcui.integration.TestPlatform
 import io.github.u2894638479.kotlinmcui.integration.TestRoot
@@ -18,8 +22,10 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -109,6 +115,49 @@ class SessionScopeTest {
         assertEquals(1, cleaned, "close must run each slot's cleanup action")
         assertEquals(0, root.sessionPropertyMap.size, "and empty the scope")
         assertTrue(root.isClosed)
+    }
+
+    @Test
+    fun `root teardown continues across failed page and session cleanups`() {
+        val root = TestRoot.newRoot()
+        val stableFailure = IllegalStateException("stable")
+        val localFailure = AssertionError("local")
+        val sessionFailure = IllegalArgumentException("session")
+        var laterPageCleaned = false
+        var sessionRead = 0
+        lateinit var stableJob: Job
+        lateinit var localJob: Job
+        val first = screenOn(root, "first") {
+            stable.dispose { throw stableFailure }
+            stableJob = stable.coroutineScope.coroutineContext[Job]!!
+            local.dispose { throw localFailure }
+            localJob = local.coroutineScope.coroutineContext[Job]!!
+            val scope = session
+            scope("existing") { 42 }
+            scope.dispose("failed") { throw sessionFailure }
+            scope.dispose("succeeds") {
+                context(DslIdContext(DslId("cleanup"))) {
+                    sessionRead = scope<Int>("existing") { error("recreated") }.value
+                    assertFailsWith<IllegalStateException> { scope("new") { 1 } }
+                }
+            }
+        }
+        val later = screenOn(root, "later") { stable.dispose { laterPageCleaned = true } }
+        root.children.collectAll(listOf(first, later))
+        render(first)
+        render(later)
+
+        val failure = assertFailsWith<AssertionError> { root.close() }
+
+        assertSame(localFailure, failure)
+        assertEquals(listOf(stableFailure, sessionFailure), failure.suppressed.toList())
+        assertFalse(stableJob.isActive)
+        assertFalse(localJob.isActive)
+        assertTrue(laterPageCleaned)
+        assertTrue(first.isClosed && later.isClosed)
+        assertEquals(42, sessionRead)
+        assertTrue(root.sessionPropertyMap.isEmpty())
+        assertFalse(root.sessionScope.coroutineContext[Job]!!.isActive)
     }
 
     @Test

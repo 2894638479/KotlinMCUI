@@ -115,16 +115,21 @@ class DslDataStore(
     /** The root-bounded scope: shared by every screen on this root, released by `root.close()`. */
     val sessionLifeScope = PropertyLifeScope(this, false, root.sessionPropertyMap, isSession = true)
 
-    fun frame(action:(() -> Unit) -> Unit) = try {
-        frameBeginNano = System.nanoTime()
-        frameIndex++
-        action {
-            debugOverlay.dslRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
+    fun frame(action:(() -> Unit) -> Unit) {
+        var failure: Throwable? = null
+        try {
+            frameBeginNano = System.nanoTime()
+            frameIndex++
+            action {
+                debugOverlay.dslRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
+            }
+        } catch(frameFailure: Throwable) {
+            failure = frameFailure
         }
-    } finally {
-        localLifeScope.clearOutdated()
+        failure = localLifeScope.clearOutdated(failure)
         debugOverlay.frameRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
         debugOverlay.backendRenderTimeMs = debugOverlay.frameRenderTimeMs - debugOverlay.dslRenderTimeMs
+        failure?.let { throw it }
     }
 
     /**
@@ -133,9 +138,9 @@ class DslDataStore(
      *
      * The static scope is process-wide and is deliberately left alone.
      */
-    internal fun dispose() {
-        stableLifeScope.clear()
-        localLifeScope.clear()
+    internal fun dispose(primary: Throwable?): Throwable? {
+        val failure = stableLifeScope.clear(primary)
+        return localLifeScope.clear(failure)
     }
 
     var pauseGame = true

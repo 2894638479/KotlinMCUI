@@ -11,6 +11,7 @@ import io.github.u2894638479.kotlinmcui.math.animate.InterpolatableDouble
 import io.github.u2894638479.kotlinmcui.math.animate.Interpolator
 import io.github.u2894638479.kotlinmcui.math.animate.interpolate
 import io.github.u2894638479.kotlinmcui.math.animate.toInterpolatable
+import io.github.u2894638479.kotlinmcui.util.tryCleanup
 import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +53,8 @@ class PropertyLifeScope internal constructor(
      */
     private var sharedScope: CoroutineScope? = null
 
+    private var expiredScratch: ArrayList<TimedProperty<*>>? = null
+
     /**
      * Keys this scope saw declared by **two different declaration sites** in the same screen.
      *
@@ -80,7 +83,11 @@ class PropertyLifeScope internal constructor(
         override fun setValue(value: T) { this._value = value }
 
         /** Release this entry: cancel the scope it owns, if any. A shared scope is not its to cancel. */
-        open fun onClear() { scope?.cancel(); scope = null }
+        open fun onClear() {
+            val owned = scope
+            scope = null
+            owned?.cancel()
+        }
     }
 
     /**
@@ -209,7 +216,13 @@ class PropertyLifeScope internal constructor(
         create: () -> T,
     ): T {
         @Suppress("UNCHECKED_CAST")
-        val stored = (existing ?: create().also { map[identity] = it }) as T
+        val stored = (existing ?: run {
+            if(!isStatic) {
+                dataStore.root.checkPropertyCreation()
+                if(!isSession) dataStore.dslScreen.checkOpen()
+            }
+            create().also { map[identity] = it }
+        }) as T
         return stored.refreshed()
     }
 
@@ -254,24 +267,42 @@ class PropertyLifeScope internal constructor(
         }
     }
 
-    internal fun clearOutdated() {
+    internal fun clearOutdated(primary: Throwable?): Throwable? {
         val frameIndex = dataStore.frameIndex
-        map.values.removeIf {
-            val outdated = it.frameStamp != frameIndex
-            // Only per-entry entries own a scope, so this cancels exactly the stale entry's coroutines.
-            if(outdated) it.onClear()
-            outdated
+        var expired: ArrayList<TimedProperty<*>>? = null
+        val entries = map.values.iterator()
+        while(entries.hasNext()) {
+            val entry = entries.next()
+            if(entry.frameStamp == frameIndex) continue
+            if(expired == null) {
+                expired = expiredScratch ?: ArrayList()
+                expiredScratch = null
+            }
+            expired.add(entry)
+            entries.remove()
         }
+        if(expired == null) return primary
+
+        // A cleanup can access the open screen's properties. Finish iterating before running it.
+        var failure = primary
+        try {
+            for(index in expired.indices) failure = failure.tryCleanup { expired[index].onClear() }
+        } finally {
+            expired.clear()
+            expiredScratch = expired
+        }
+        return failure
     }
 
-    /** Drop every entry, running [TimedProperty.onClear] on each, then cancel the scope they shared. */
-    internal fun clear() {
-        map.values.forEach { it.onClear() }
+    /** Run every cleanup, then release the entries and cancel the scope they shared. */
+    internal fun clear(primary: Throwable?): Throwable? {
+        var failure = primary
+        // A closing owner forbids new entries, but callbacks may still read existing ones.
+        for(entry in map.values) failure = failure.tryCleanup { entry.onClear() }
         map.clear()
-        // Of the entries above only a per-entry life cycle owns a scope; the ones released together
-        // launch in this one (or, for `session`, in the root's), so this cancel ends their coroutines.
-        sharedScope?.cancel()
+        val scope = sharedScope
         sharedScope = null
+        return failure.tryCleanup { scope?.cancel() }
     }
 
     /**
@@ -349,8 +380,8 @@ class PropertyLifeScope internal constructor(
      * @param key Sub-key inside this declaration site.
      * @param init The initial value. Only called when the property does not yet exist.
      *
-     * When the property's lifecycle ends and it is accessed again, [init] is
-     * called again to recreate the property.
+     * An expired local entry can be recreated by [init] while its screen remains open.
+     * Closing the owner prevents creation of further entries in its scope.
      */
     context(ctx: DslIdContext)
     fun <T> property(key:Any? = null, init:context(DslExecuteContext) CoroutineScope.() -> T): StableRW<T> {

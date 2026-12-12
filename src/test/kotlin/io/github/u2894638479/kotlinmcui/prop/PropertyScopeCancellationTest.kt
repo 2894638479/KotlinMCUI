@@ -44,6 +44,41 @@ class PropertyScopeCancellationTest {
         kotlin.context(TestBackend, Unit, Position(0.px, 0.px)) { screen.render<Unit>() }
 
     @Test
+    fun `expiring locals leaves the frame failure primary and never retries their cleanup`() {
+        val root = TestRoot.newRoot()
+        val frameFailure = IllegalStateException("build")
+        val cleanupFailure = IllegalArgumentException("cleanup")
+        var frame = 0
+        var cleanups = 0
+        lateinit var job: Job
+        val screen = screenOn(root, "cleanup") {
+            if(frame == 0) {
+                local.dispose { cleanups++; throw frameFailure }
+                val locals = local
+                local.dispose {
+                    assertEquals(0, locals.size)
+                    cleanups++
+                    throw cleanupFailure
+                }
+                job = local { launch { awaitCancellation() } }.value
+            }
+            if(frame == 1) throw frameFailure
+        }
+        render(screen)
+        assertTrue(job.isActive)
+
+        frame = 1
+        assertSame(frameFailure, assertFailsWith<IllegalStateException> { render(screen) })
+        assertEquals(listOf(cleanupFailure), frameFailure.suppressed.toList())
+        assertFalse(job.isActive)
+
+        frame = 2
+        render(screen)
+        assertEquals(2, cleanups)
+        screen.close()
+    }
+
+    @Test
     fun `a local property cancels the coroutine it started when it stops being declared`() {
         val root = TestRoot.newRoot()
         var declared = true
