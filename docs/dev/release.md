@@ -12,7 +12,7 @@ parent: Dev
 
 1. 确认开发者授权的版本和平台。检查远端分支、tag 和各发行站已有版本，不能覆盖已发版本。两仓从经审查的基线准备候选，不强推默认分支。
 2. Core 设置 `mod_version` 和 Fabric 后端兼容下限。后端设置自己的版本、目标游戏版本和精确的 Core 依赖。两仓 `CHANGELOG.md` 各加一节 `## <完整 tag>`。逐项核对最终 jar 的加载器依赖、发行站必需/可选关系及支持平台；不把未适配的游戏版本列为可用。
-3. 两仓使用 JDK 21 构建，先 Core 后后端。以同一个空目录作为临时 Maven 仓库，各执行 `./gradlew build publishToMavenLocal -Dmaven.repo.local=<绝对路径>`。核对版本、二进制、源码包、POM 和重映射结果。用独立消费项目按发布坐标编译和重映射，禁止回退到兄弟仓库或旧缓存。编译不代替游戏内验收。
+3. 从两个提交的干净检出构建，不能沿用开发目录的增量编译结果。使用 JDK 21，先 Core 后后端。以同一个空目录作为临时 Maven 仓库，各执行 `./gradlew build publishToMavenLocal -Dmaven.repo.local=<绝对路径>`。核对版本、二进制、源码包、POM 和重映射结果。用独立消费项目按发布坐标编译和重映射，禁止回退到兄弟仓库或旧缓存。编译不代替游戏内验收。
 4. 推 Core 候选分支，确认该 SHA 的 `ci` 成功。给该提交打附注 tag，**只推这一个 tag**。发布流程核对完整 ref 和发行说明，构建、测试并验证 Maven 发布任务后，才向 GitHub Releases、Modrinth、CurseForge 上传。
 5. JitPack 按 tag 构建，独立于三站上传。实际请求 POM 和 jar，核对坐标和 jar 内版本。确认无兄弟仓库的后端 CI 能解析到公开 Core 后，再按同样步骤发布后端。不要用「GitHub 上有 tag」代替公开依赖可用的验证。
 6. 对照三站的文件、加载器、游戏版本和依赖，区分上传完成、待审核和已公开。从公开仓库验证下游解析、编译和重映射；实机检查按[测试流程](testing.md)单独记录。
@@ -20,7 +20,11 @@ parent: Dev
 | 仓库 | jar 内版本示例 | Git tag / Maven 版本 |
 |---|---|---|
 | Core | `1.0.0-alpha.33` | `v1.0.0-alpha.33` |
-| Fabric 1.20.1 后端 | `1.0.0-alpha.20+fabric+1.20.1` | `v1.0.0-alpha.20-fabric-1.20.1` |
+| Fabric 1.20.1 后端 | `1.0.0-alpha.20` | `v1.0.0-alpha.20-fabric-1.20.1` |
+
+后端的发行文件名使用 `1.0.0-alpha.20+fabric+1.20.1`，不是 Fabric Loader 读取的版本。用成品中的 `fabric.mod.json` 核对依赖，不从文件名推断。
+
+消费端按[创建项目](../start/create-project.md)同时声明两包。后端 POM 中的 Core 是 `provided`，Fabric 的运行时依赖仍是必需。核对 Loom 的客户端编译、运行两份类路径：都应只有一份原始 Core 和一份重映射后端。若 Core 同时以原始和重映射坐标出现，即使编译成功也不能发布。
 
 ## 失败处理
 

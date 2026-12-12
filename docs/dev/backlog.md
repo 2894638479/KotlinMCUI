@@ -18,6 +18,7 @@ Core、Fabric、Web、Window 共用这份清单。成员发现问题、交付修
 | V-002 | 部分已复现 | 运行时与输入、渲染与后端 | Overlay 消费松键、临时切页与 Web/Window 失焦见 G-024；Web 断线见 G-025。仍需在浏览器触发 `pointercancel`，核对实际发出的命令和下一次移动，不用 `blur` 代替。[输入分发](event.md) |
 | V-003 | 待核对 | 运行时与输入、渲染与后端 | 对缩放至零的按钮记录点击接收者；对组合变换后的控件对照实际绘制位置与 tooltip 锚点。分别记录奇异变换的现行回退和可逆变换的结果。[变换与命中](event.md) |
 | V-004 | 待补实跑 | 渲染与后端 | 在 NeoForge 1.21.1 用打包后的 headless jar 启动真实服务端，检查入口发现、后端发布及世界启动。此前验证到了入口构造。[已有验证范围](../backend/headless.md#已实测的覆盖范围) |
+| V-005 | 已验证编译与重映射，待游戏验证 | 渲染与后端、运行时与输入 | Fabric 1.20.1 使用公开 Core alpha.33 和后端 alpha.20，在干净客户端核对安装前置。接入 OsuCraft 后按 O，验证选歌页按钮文字、点击、搜索、滚动和 Esc 返回；专服不安装 UI。不要把编译或无界面的工厂链接验证当作实机通过。关联 G-021。 |
 
 ## 待修的 Bug
 
@@ -38,7 +39,7 @@ Core、Fabric、Web、Window 共用这份清单。成员发现问题、交付修
 | G-018 | 运行时与输入、渲染与后端 | Fabric 的滚轮事件只被 UI 部分消费时，游戏仍收到两轴的完整输入。 | 源码已定位。核对内层、外层及游戏各自实际收到的滚动量。[滚动余量](event.md) |
 | G-019 | 渲染与后端 | 预览测试夹具在泵帧超时后仍等待未退出的截图任务，单次失败可拖延数分钟。 | 历史夹具已复现，当前 `runWithFrames` 仍在 `finally` 中等待。验收时让帧号停止并观察测试能否按时结束。关联生产路径 G-011。 |
 | G-020 | 文本与控件、运行时与输入 | 颜色页模式按钮和横向 alpha 滑块共用身份，Tab 后两者同时高亮，再按 Tab 焦点仍停在原处。 | T-005 首版 `fde4ba85ca0e` 人工失败。Core 候选 `e0d4876bf17b` 已给同级控件分配独立身份，Fabric 1.20.1 `bccc33e` 验证两次 Tab 依次只高亮一个控件。2026-12-02 人工复测通过，T-005 关闭。 |
-| G-021 | 渲染与后端 | 当前 Fabric 1.20.1 客户端后端在 Loader 元数据里硬性要求 Fabric API，Modrinth 和 CurseForge 的发布配置却只列了 Core 和 Fabric Language Kotlin 两项必需依赖。 | 已核对源码和 Modrinth 实际产物。同版本号的[线上后端](https://modrinth.com/mod/kotlinmcui-backend/version/Z1KnFdL2)未声明 Fabric API，且接受任意 Core。下次发布应对照最终 jar 与发行站关系，在干净实例验证安装。关联 F-014。 |
+| G-021 | 渲染与后端 | [旧版 Fabric 1.20.1 后端](https://modrinth.com/mod/kotlinmcui-backend/version/Z1KnFdL2)在发行站漏列 Fabric API。alpha.20 已修正两站发布配置。 | [Modrinth alpha.20](https://modrinth.com/mod/kotlinmcui-backend/version/hjx71GoT) 已核对：Fabric API、Fabric Language Kotlin 和 Core 必需，Mod Menu 可选。成品要求 Core alpha.33。CurseForge 上传成功，待核对公开页面的依赖及干净安装。关联 V-005、F-014。 |
 | G-022 | 渲染与后端 | Modrinth 上两个 KFF 客户端后端的必需前置与发行 jar 的语言加载器不符。[Forge 1.20.1](https://modrinth.com/mod/kotlinmcui-backend/version/eGw2R7Ff) 标了 KotlinLangForge，[NeoForge 1.21.1](https://modrinth.com/mod/kotlinmcui-backend/version/GymeJquI) 标了 Fabric Language Kotlin。 | 已下载并核对这两个 alpha.18 主 jar，均声明 `modLoader = "kotlinforforge"`。需校正对应版本的发行站依赖，并在干净实例从消费 mod 安装，确认取得正确提供者并能开页。关联 F-014。 |
 | G-023 | 运行时与输入 | 对 Root 挂载句柄调用 `change(另一个 Screen)` 只替换槽内组件，不执行挂载。即使是同一 Root 创建的全新页面，Button 首帧读取高亮状态也会抛出未挂载异常。 | Window 离屏复现：纯背景能绘制，但读取焦点或悬停失败；曾在同根挂过的页面因保留状态，可能掩盖问题。宿主应通过卸载、挂载或原有页栈换页。根句柄是否应禁止替换待决定，不影响普通子组件装饰。 |
 | G-024 | 运行时与输入、文本与控件 | 拖动滑块时失焦、在子页松键或松键被 Overlay 消费后，仅移动鼠标仍能改值。 | Core `0dc7e81` 配 Web `050eb8d`：后端左键已松，测试页数值仍从约 24 变到 76。Window `4a256a1` 离屏失焦后同样复现。正常松键不变。需核对拖动结束和取消路径，不能只清宿主按键表。[输入分发](event.md) |

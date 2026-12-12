@@ -31,7 +31,7 @@ dependencies {
 - Fabric API（1.20.1 版）、Fabric Language Kotlin ≥ `1.14.1+kotlin.2.4.20`。Mod Menu 可选。
 - [Core 1.0.0-alpha.33](https://github.com/2894638479/KotlinMCUI/releases/tag/v1.0.0-alpha.33) 和 [后端 1.0.0-alpha.20+fabric+1.20.1](https://github.com/2894638479/KotlinMCUI-backend/releases/tag/v1.0.0-alpha.20-fabric-1.20.1)。各下载一个运行 jar，不要安装 `-sources.jar`。
 
-在 `fabric.mod.json` 声明依赖时用模组 ID 和 **jar 内版本**，不是 Maven 的 tag。Core 的 ID 是 `kotlinmcui`，后端是 `kotlinmcuibackend`。后端要求精确的 Core 版本；旧版后端即使能加载，也不能用来调用新版 API。
+在 `fabric.mod.json` 声明依赖时用模组 ID 和 **jar 内版本**，不是 Maven 的 tag 或文件名。Core 是 `kotlinmcui` / `1.0.0-alpha.33`，后端是 `kotlinmcuibackend` / `1.0.0-alpha.20`。后端要求精确的 Core 版本；旧版后端不能用来调用新版 API。
 
 如果同一业务模组还要在专用服务端运行、只在客户端使用 UI，请把 UI 类和入口隔离在客户端，不要给整个通用模组添加服务端也必须满足的 UI 依赖。GUI 入口登记在 `src/main/resources/META-INF/kotlinmcui/entries`，例如 `com.example.SettingsPage client`。可选 UI 还需要在缺少依赖时避免加载引用 UI 类的代码。
 
