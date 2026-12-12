@@ -68,14 +68,27 @@ interface ImageStrategy {
             Rect(u0, v0, u0 + uWidth, v0 + vHeight)
         }
 
-        /** Walk from [a] to [b] in [step]-sized pieces, reporting whether a piece is full. */
-        private inline fun iter(a: Measure, b: Measure, step: Measure, action:(Measure, Measure,Boolean)->Unit) {
+        private fun canTileAxis(a: Measure, b: Measure, step: Measure): Boolean {
             require(step > 0.px)
-            if(!a.isNumber || !b.isNumber) return
-            if(b <= a) return
+            if(!a.isFinite || !b.isFinite || b.raw <= a.raw) return false
+            val next = a.raw + step.raw
+            if(!(next > a.raw)) return false
+            if(next >= b.raw) return true
+            if(!(next + step.raw > next)) return false
+
+            // Spacing can grow towards the end. Check both adjacent values there, since
+            // at exactly half a spacing a step can advance one value and stall at the next.
+            val last = Math.nextDown(b.raw)
+            val previous = Math.nextDown(last)
+            return last + step.raw > last && previous + step.raw > previous
+        }
+
+        /** Walk an admitted axis in [step]-sized pieces, reporting whether a piece is full. */
+        private inline fun iter(a: Measure, b: Measure, step: Measure, action:(Measure, Measure,Boolean)->Unit) {
             var current = a
             while (true) {
                 val new = current + step
+                if(new.raw <= current.raw) return
                 if(new == b) {
                     action(current,b,true)
                     break
@@ -106,6 +119,7 @@ interface ImageStrategy {
             val uvWidth = uv.width; val uvHeight = uv.height
             val renderW = uvWidth * scale
             val renderH = uvHeight * scale
+            if(!canTileAxis(left, right, renderW) || !canTileAxis(top, bottom, renderH)) return
             iter(left,right,renderW) { l, r, bl1 ->
                 iter(top,bottom,renderH) { t, b, bl2 ->
                     val w = if(bl1) uvWidth else uvWidth * ((r-l) / renderW)

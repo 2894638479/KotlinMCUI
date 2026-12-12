@@ -28,13 +28,14 @@ class ImageStrategyTest {
         override fun toString() = "rect=${rect.map { it.toInt() }} uv=${uv?.map { it.toInt() }}"
     }
 
-    private object Recording : DslRootRenderer<Unit> {
+    private class Recording(private val quadLimit: Int) : DslRootRenderer<Unit> {
         val quads = mutableListOf<Quad>()
         override val guiScale = 1.0
         context(renderParam: Unit) override fun renderTriangles(vertices: FloatArray, colors: IntArray, image: ImageHolder?) {}
         context(renderParam: Unit) override fun renderQuad(
             rect: Rect, lt: Color, rt: Color, lb: Color, rb: Color, image: ImageHolder?, uv: Rect?
         ) {
+            assertTrue(quads.size < quadLimit, "unexpected tile at (${rect.left}, ${rect.top})")
             quads += Quad(
                 listOf(rect.left.raw, rect.top.raw, rect.right.raw, rect.bottom.raw),
                 uv?.let { listOf(it.left.raw, it.top.raw, it.right.raw, it.bottom.raw) },
@@ -54,10 +55,10 @@ class ImageStrategyTest {
 
     private val image = ImageHolder(ImageSource.Resource("probe:probe"), 16.px, 16.px)
 
-    private fun record(strategy: ImageStrategy, target: Rect, img: ImageHolder = image): List<Quad> {
-        Recording.quads.clear()
-        kotlin.context(Recording, Unit) { strategy.render(target, img, Color.WHITE) }
-        return Recording.quads.toList()
+    private fun record(strategy: ImageStrategy, target: Rect, img: ImageHolder = image, quadLimit: Int = Int.MAX_VALUE): List<Quad> {
+        val recording = Recording(quadLimit)
+        kotlin.context(recording, Unit) { strategy.render(target, img, Color.WHITE) }
+        return recording.quads
     }
 
     private fun assertQuads(name: String, expected: List<String>, quads: List<Quad>) {
@@ -98,6 +99,27 @@ class ImageStrategyTest {
                 "rect=[48, 32, 50, 40] uv=[0, 0, 2, 8]",
             ), quads
         )
+    }
+
+    @Test
+    fun `tiling skips the patch before drawing if either axis can stall`() {
+        val step = (Math.ulp(16.0) / 2).px
+        val target = Rect(right = 32.px, bottom = 32.px)
+        val horizontal = ImageStrategy.repeatUV(Rect(right = step, bottom = 16.px), 1.0)
+        val vertical = ImageStrategy.repeatUV(Rect(right = 16.px, bottom = step), 1.0)
+        assertTrue(record(horizontal, target, quadLimit = 0).isEmpty())
+        assertTrue(record(vertical, target, quadLimit = 0).isEmpty())
+    }
+
+    @Test
+    fun `tiling keeps a single tile whose half spacing step rounds to the end`() {
+        val start = Math.nextDown(2.0)
+        val step = Math.ulp(start) / 2
+        val target = Rect(left = start.px, right = 2.px, bottom = 1.px)
+        val strategy = ImageStrategy.repeatUV(Rect(right = step.px, bottom = 1.px), 1.0)
+        val quad = record(strategy, target, quadLimit = 1).single()
+        assertEquals(listOf(start, 0.0, 2.0, 1.0), quad.rect)
+        assertEquals(listOf(0.0, 0.0, step, 1.0), quad.uv)
     }
 
     @Test
