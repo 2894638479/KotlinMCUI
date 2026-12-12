@@ -4,14 +4,14 @@ import io.github.u2894638479.kotlinmcui.entry.DslEntryLoader
 import io.github.u2894638479.kotlinmcui.logger.dslLogger
 
 /**
- * Process-wide startup: install the platform's metadata once, publish its utils when screens can be built.
+ * Process-wide startup: install the platform's metadata once, then publish its utils.
  *
  * This object deliberately knows nothing about roots. A root belongs to the backend that built it,
  * which is the whole shape of the framework now: the runtime hands out no roots, so "who owns the
  * process root" is not a question it can answer - and therefore not a question anyone can get wrong.
  *
- * The sequence a backend follows is: [install] while the game initialises (metadata only, no DSL
- * evaluation), build its own root, then [start] once the platform can create screens.
+ * [start] does not imply that the game root is ready. The host exposes its
+ * [DslPlatformUtils.screenFactory] only when it can actually create screens.
  */
 object DslRuntime {
     private val lock = Any()
@@ -37,7 +37,7 @@ object DslRuntime {
     /**
      * Publish [utils]: from here on [dslUtils] works.
      *
-     * Call it when the platform can create screens.
+     * The host may finish preparing its screen factory after publishing the platform.
      *
      * Only the first backend wins. A second call is refused and logged rather than thrown, because
      * two backends in one instance is a user's installation mistake and must not become a client

@@ -1,5 +1,6 @@
 package io.github.u2894638479.kotlinmcui.dsl
 
+import io.github.u2894638479.kotlinmcui.backend.DslScreenHolder
 import io.github.u2894638479.kotlinmcui.backend.dslUtils
 import io.github.u2894638479.kotlinmcui.component.DslComponent
 import io.github.u2894638479.kotlinmcui.context.DslContext
@@ -24,6 +25,16 @@ fun translate(string: String,vararg args: Any) = dslUtils.translate(string,*args
  * Falls back to [key] when the backend has no translation for it.
  */
 fun translateGlobal(key: String,vararg args: Any) = dslUtils.translate(key,*args) ?: key
+
+/**
+ * Create a game screen on the host thread without showing it. Call [DslScreenHolder.show]
+ * or return [DslScreenHolder.screen] to the host. For a child of the current UI use [showScreen].
+ *
+ * @throws IllegalStateException if the platform has no ready game screen factory.
+ */
+fun createScreen(title: String = "DSL Screen", content: DslFunction): DslScreenHolder<*> =
+    checkNotNull(dslUtils.screenFactory) { "the game host does not provide a screen factory or is not ready yet" }
+        .create(title, content)
 
 context(_: DslExecuteContext)
 fun showScreen(title:String = "DSL Screen",function: DslFunction) =

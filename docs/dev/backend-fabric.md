@@ -6,10 +6,12 @@ parent: Dev
 
 # Fabric 后端实现
 
-当前对照源码为 `KotlinMCUI-backend` 的 Minecraft 1.20.1 `a7a7fa2`，与 Core `f8d1a91` 配对。下文先讲这条基线的实际链路，再保留较早的 26.x 适配背景。[后端接口](backend) · [移植](../backend/porting)
+下文先讲 Minecraft 1.20.1 开发分支的实际链路，再保留较早的 26.x 适配背景。[后端接口](backend) · [移植](../backend/porting)
 
 ## Minecraft 1.20.1 基线
-1.20.1 的 `Entry.onInitialize()` 先安装进程元数据和发现入口。`MinecraftMixin` 在客户端构造器结束后发布 `Utils`。发布成功的一方运行入口 `launch()`，并接管游戏自己的 GUI、输入回调和预览。宿主随后用 `Input`、`Renderer`、`ScreenFactory` 和 `Utils` 构造自己的 `Root`。
+1.20.1 的 `Entry.onInitialize()` 先安装进程元数据和发现入口。`MinecraftMixin` 在客户端构造器结束后发布 `Utils`，成功时运行入口 `launch()`。宿主随后用 `Input`、`Renderer`、`ScreenFactory` 和 `Utils` 构造自己的 `Root`，只有发布成功的一方接管游戏 GUI、预览与输入。
+
+- **外部开页**。开发版 `Utils.screenFactory` 仅在游戏 Root 已建立、正在驱动且未开始关停时返回该根已有的工厂。`launch()` 执行时尚不可用。客户端线程调用 Core 的 `createScreen()` 时创建 `WrappedScreen`，不挂载；调用 `.show()` 或由宿主显示 `.screen` 后才在 `added()` 中挂载，下一帧由原有 Root 构建、布局和绘制。无需另外持有 Root 或复制一套页面状态。
 
 - **页面返回**。`WrappedScreen.added()` 挂载页面，`removed()` 仅卸载，因为打开子页也会触发它。DSL 的 `closeScreen()` 与原生返回共用 `WrappedScreen.onClose()`。游戏线程确认请求页仍是当前页后，调用 `mc.setScreen(parent)` 切回建屏时捕获的父屏。只有请求页确实离开并已卸载，才调用该页的 `dslScreen.close()`。若子页已进入终态但资源清理抛出普通异常，记录错误，保留已经恢复的父屏。返回时不关闭 Root。见[页面关闭](backend.md#页面关闭)。
 - **帧入口与尺度**。`GameRendererMixin` 重定向 `GameRenderer.render` 中的 `GuiGraphics.flush()`，临时对位姿乘 `1/guiScale`。`Root.frame` 先清扫本地图像缓存，在 `mc.overlay` 存在时跳过 DSL 绘制。输出可用后以 `screenWidth/screenHeight` 写根矩形，用 `Input.mouse` 驱动渲染，帧末由 `Renderer.endFrame` 提交，再回到原版 flush。旧 GLFW 光标回调直接存窗口坐标。窗口、framebuffer 与 GUI 位姿的 DPI 比值若不一致，需要单独验收。

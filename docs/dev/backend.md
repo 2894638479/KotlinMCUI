@@ -17,7 +17,7 @@ parent: Dev
 | 接口 | 职责 | 归属 |
 | --- | --- | --- |
 | `DslPlatformMetadata` | 目录、游戏版本、加载器、运行环境 | 进程级 |
-| `DslPlatformUtils` | 本地化、退出、图像加载与重载、世界判定 | Screen 可注入，进程可发布默认工具 |
+| `DslPlatformUtils` | 本地化、退出、图像加载与重载、世界判定、可选的游戏页面工厂 | Screen 可注入，进程可发布默认工具 |
 | `DslRootUtils` | 剪贴板、朗读、按钮音效、打开链接、截图、会话调度器 | 每个根 |
 | `DslRootRenderer<RP>` | GUI 尺度、图元、原生装饰与物品、裁剪、变换、取字体 | 每个根 |
 | `DslRootInput` | 按键/鼠标状态查询、鼠标位置、IME 候选区 | 每个根 |
@@ -27,6 +27,8 @@ parent: Dev
 
 `DslScreenHolder<SC>` **不属于**上面任何一个，它是 `create()` 的返回值，负责持有平台侧 screen 对象并实现 `show()`。
 
+**外部建页与内部导航分开。** 无 DSL 上下文的 `createScreen()` 从已发布的 `dslUtils.screenFactory` 取得游戏宿主已有的工厂，返回 Holder，不自动显示。该属性默认是 `null`，启动中或无此能力时调用会明确失败。它不是「第一个 Root」；Web 和 Window 不提供游戏入口。DSL 的 `showScreen()` 始终从调用页的 `dataStore.root` 取工厂并显示子页。两条路径都不向 Runtime 注册 Root。
+
 通用几何有两个绘制入口，`renderQuad` 和 `renderTriangles`。纯色矩形、渐变矩形和贴图矩形通过扩展函数调用 `renderQuad`。后端可在该入口为无纹理且四角同色的矩形选择快速路径。原生按钮、槽位、物品等另有专门的绘制接口。
 
 ## 启动顺序：`DslRuntime`
@@ -34,7 +36,7 @@ parent: Dev
 
 ```kotlin
 DslRuntime.install { Metadata }            // 模组初始化：平台事实 + 入口发现
-// …客户端构造完成、可以建界面之后…
+// …平台工具可用时，游戏页面工厂可能还未就绪…
 DslRuntime.start { DefaultUtils }          // 先到先得，返回 false 表示这次没生效
 ```
 

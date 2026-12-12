@@ -25,6 +25,8 @@ dependencies {
 
 以上只列 UI 相关坐标。保留项目本身的 Minecraft、映射、Fabric Loader、Fabric API 和 Fabric Language Kotlin 依赖。后端包含游戏类引用，由 Loom 重映射。固定两个完整的 tag，包括开头的 `v`；不要依赖分支快照或各自的最新版。
 
+上面是已发布组合。配套开发版新增了 [Core 的外部开页入口](create-demo.md)。如果业务代码只调用 Core，不直接引用后端类，保留 `implementation(Core)`，后端可用 `modRuntimeOnly(backend)` 仅加入开发运行环境。游戏客户端仍须安装后端。不要将开发版 API 用在上面的 alpha.33 上。
+
 ## 客户端安装
 
 - Minecraft 1.20.1、Java 17、Fabric Loader ≥ 0.19.5。

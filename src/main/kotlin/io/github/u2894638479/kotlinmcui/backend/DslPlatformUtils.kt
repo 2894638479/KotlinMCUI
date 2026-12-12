@@ -9,6 +9,9 @@ import java.io.File
  * open a socket or wait on a lock here.
  */
 interface DslPlatformUtils {
+    /** The game host's existing factory for external callers, or null until ready or on platforms without one. */
+    val screenFactory: DslRootScreenFactory<*>? get() = null
+
     /** `null` when there is no translation; callers then fall back to the key. */
     fun translate(key: String, vararg args: Any?): String?
 

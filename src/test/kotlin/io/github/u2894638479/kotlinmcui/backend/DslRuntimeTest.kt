@@ -1,8 +1,14 @@
 package io.github.u2894638479.kotlinmcui.backend
 
+import io.github.u2894638479.kotlinmcui.container.DslDataStore
+import io.github.u2894638479.kotlinmcui.container.DslScreen
+import io.github.u2894638479.kotlinmcui.context.DslExecuteContext
+import io.github.u2894638479.kotlinmcui.dsl.createScreen
+import io.github.u2894638479.kotlinmcui.dsl.showScreen
 import io.github.u2894638479.kotlinmcui.entry.FixtureStats
 import io.github.u2894638479.kotlinmcui.integration.TestMetadata
 import io.github.u2894638479.kotlinmcui.integration.TestPlatform
+import io.github.u2894638479.kotlinmcui.integration.TestRoot
 import kotlin.test.*
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -93,5 +99,34 @@ class DslRuntimeTest {
         assertTrue(first, "the first publish must report success")
         assertFalse(second, "a later publish must report that it was refused")
         assertSame(TestPlatform, dslUtils, "the refused utils must not replace the published ones")
+    }
+
+    @Test
+    @Order(7)
+    fun `external screens use the ready host but child screens stay on the calling root`() {
+        val host = TestRoot.newRoot()
+        val other = TestRoot.newRoot()
+        val platform = object : DslPlatformUtils by TestPlatform {
+            override var screenFactory: DslRootScreenFactory<*>? = null
+        }
+        try {
+            DslRuntime.install { TestMetadata }
+            DslRuntime.start { platform }
+            assertFailsWith<IllegalStateException> { createScreen {} }
+            platform.screenFactory = host.screenFactory
+            val page = createScreen("external") {}
+            assertFalse(host.isMounted(page.dslScreen))
+            page.show()
+            assertTrue(host.isMounted(page.dslScreen))
+
+            val parent = DslDataStore(platform, other, "parent", {}) {}
+            other.children.collect(parent.dslScreen)
+            with(DslExecuteContext(parent)) { showScreen("child") {} }
+            assertEquals("child", (other.children.last() as DslScreen).dataStore.title)
+            assertTrue(host.isMounted(page.dslScreen))
+        } finally {
+            other.close()
+            host.close()
+        }
     }
 }
