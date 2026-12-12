@@ -13,12 +13,12 @@ parent: Dev
 后端：root.component.render()
         ├─ 把视口复制给 root.children 的全部直接子节点
         ├─ 逆序调用 child.render()
-        │   └─ Screen：dataStore.frame { buildFinish -> build(); buildFinish(); delegate.render() }
+        │   └─ Screen：dataStore.frame { buildFinish -> buildTree(); buildFinish(); delegate.render() }
         └─ 重算悬停与朗读
 后端：按自身的帧结束机制提交绘制
 ```
 
-`dataStore.frame` 负责推进帧号、记录帧起始时间（动画的插值基准）、并在 `finally` 中清理过期属性。`build()` 重新执行用户 DSL、重建组件树、完成布局。`buildFinish()` 关闭 DSL 构建耗时统计，之后 `delegate.render()` 才是真正的绘制。
+`dataStore.frame` 推进帧号、记录帧起始时间（动画的插值基准），并在帧末清理属性。`buildTree()` 重新执行用户 DSL、重建组件树、完成布局。`buildFinish()` 标记构建完成，决定[属性清理范围](identity.md#local-的存活判据)，同时结束构建计时。随后 `delegate.render()` 才开始绘制。
 
 调试叠层按 Screen 记录 DSL 构建和后续绘制的墙钟时间。后者包含 Core 的组件遍历。MC 的帧末回放在 `root.component.render()` 返回后才执行，不能用屏上的绘制计时衡量全部回放，也不能把这两段时间当作线程 CPU 时间。
 

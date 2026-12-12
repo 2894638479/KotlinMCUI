@@ -92,7 +92,7 @@ fun DslChild.background(color: Color? = null) = change {
 3. `layoutVertical()`；
 4. `render()`。
 
-普通主树先整体做横向布局，再做纵向布局，文本换行因此可以使用已分配宽度。`DslScreen.build` 先替换主子组和 Overlay 组，主树布局后再分批构建 Overlay，末尾加入内建 Tooltip 和 IME 浮层。候选内容没有单独的提交或恢复阶段，构建失败可能留下部分新子组。Screen 级帧末清扫见[身份与属性](identity)。
+普通主树先整体做横向布局，再做纵向布局，文本换行因此可以使用已分配宽度。Screen 先替换主子组和 Overlay 组，主树布局后再分批构建 Overlay，末尾加入内建 Tooltip 和 IME 浮层。构建或绘制失败时丢弃失败的树，[暂停交互](event.md#交互暂停)，不恢复旧树，也不自动关闭 Screen。`local` 是否过期取决于[构建是否完成](identity.md#local-的存活判据)。
 
 `LateBox` 在第一次纵向布局运行内容块，同一帧后续纵向调用直接返回。`LazyColumn` 和 `LazyRow` 在容器构建时声明并挂接直接子节点，`LazyScrollable.loadItem` 再按 Scroller 的测量需求构建条目子树。绘制只遍历布局选出的 `visibleChildren`，默认的 `DslScope` 事件、查询和导航仍以 `children` 为入口。[惰性列表的布局顺序](layout.md#布局顺序)
 

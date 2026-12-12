@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap
  * Holds the platform's utils and the root it is mounted on, frame timing, and four [PropertyLifeScope]
  * instances, one per boundary. Their lifetimes only ever grow:
  *
- * - [localLifeScope]: one **frame** - a property not read this frame is disposed at its end
+ * - [localLifeScope]: per frame. A completed build clears entries it did not read.
  * - [stableLifeScope]: one **screen** - survives frames in which the declaring code did not run,
  *   released by [DslScreen.close]
  * - [sessionLifeScope]: one **root** - shared by every screen mounted there, cleaned and emptied by
@@ -115,21 +115,31 @@ class DslDataStore(
     /** The root-bounded scope: shared by every screen on this root, released by `root.close()`. */
     val sessionLifeScope = PropertyLifeScope(this, false, root.sessionPropertyMap, isSession = true)
 
+    /**
+     * Run a frame. The `buildFinish` callback passed to [action] marks declaration and layout as
+     * complete. If [action] throws before that point, clear only the local identities it introduced.
+     */
     fun frame(action:(() -> Unit) -> Unit) {
         var failure: Throwable? = null
         try {
             frameBeginNano = System.nanoTime()
             frameIndex++
+            localLifeScope.beginAttempt()
             action {
+                localLifeScope.completeBuild()
                 debugOverlay.dslRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
             }
         } catch(frameFailure: Throwable) {
+            dslScreen.discardFailedTree()
             failure = frameFailure
         }
-        failure = localLifeScope.clearOutdated(failure)
+        val cleanupFailure = localLifeScope.clearAfterAttempt(failure)
         debugOverlay.frameRenderTimeMs = (System.nanoTime() - frameBeginNano) / 1e6
         debugOverlay.backendRenderTimeMs = debugOverlay.frameRenderTimeMs - debugOverlay.dslRenderTimeMs
-        failure?.let { throw it }
+        if(cleanupFailure != null) {
+            if(failure == null) dslScreen.discardFailedTree()
+            throw cleanupFailure
+        }
     }
 
     /**

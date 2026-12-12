@@ -70,11 +70,27 @@ class DslScreen private constructor(
 
     private var overlays = DslChild.Group()
     override var children = DslChild.Group()
+    internal var frameFailed = false
+        private set
 
     override fun build() {
         dataStore.root.checkOpen("building a screen")
         checkOpen()
-        buildTree()
+        val locals = dataStore.localLifeScope
+        locals.beginAttempt()
+        try {
+            buildTree()
+        } catch(failure: Throwable) {
+            discardFailedTree()
+            throw (locals.clearAfterAttempt(failure) ?: failure)
+        }
+        locals.completeBuild()
+    }
+
+    internal fun discardFailedTree() {
+        frameFailed = true
+        children = DslChild.Group.empty
+        overlays = DslChild.Group.empty
     }
 
     private fun buildTree() {
@@ -173,6 +189,7 @@ class DslScreen private constructor(
             buildFinish()
             delegate.render()
         }
+        frameFailed = false
     }
 
     /**

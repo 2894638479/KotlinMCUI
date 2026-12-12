@@ -32,11 +32,9 @@ class PropertyLifeScope internal constructor(
     /**
      * Whether every entry owns a scope of its own instead of running in this life scope's one.
      *
-     * This is decided by how entries die, not by the life scope's name. `local` is the only one whose
-     * entries are cleared **one by one** (the frame's end clears the entries that were not read), so
-     * there an entry's coroutines must end with that entry: the entry owns its own scope and cancels
-     * it. The other life scopes are released **as a whole**, so their entries run in one scope held by
-     * the life cycle (for `session`, by the root), never by an entry.
+     * `local` clears entries individually when a completed build stops reading them. Each entry
+     * owns and cancels its own coroutine scope. The other life scopes hold one scope for all
+     * their entries (`session` uses the root's scope).
      */
     internal val scopePerEntry: Boolean = false,
 ) {
@@ -54,6 +52,10 @@ class PropertyLifeScope internal constructor(
     private var sharedScope: CoroutineScope? = null
 
     private var expiredScratch: ArrayList<TimedProperty<*>>? = null
+    /** Local identities first inserted during the build. Replacing a cached value keeps its identity. */
+    private var introduced: ArrayList<DslId>? = null
+    private var trackingAttempt = false
+    private var discardingFailedBuild = false
 
     /**
      * Keys this scope saw declared by **two different declaration sites** in the same screen.
@@ -221,7 +223,16 @@ class PropertyLifeScope internal constructor(
                 dataStore.root.checkPropertyCreation()
                 if(!isSession) dataStore.dslScreen.checkOpen()
             }
-            create().also { map[identity] = it }
+            check(!discardingFailedBuild || map.containsKey(identity)) {
+                "cannot create a local property while discarding a failed build"
+            }
+            create().also {
+                val previous = map.put(identity, it)
+                if(trackingAttempt && previous == null) {
+                    val added = introduced ?: ArrayList<DslId>().also { introduced = it }
+                    added.add(identity)
+                }
+            }
         }) as T
         return stored.refreshed()
     }
@@ -267,31 +278,57 @@ class PropertyLifeScope internal constructor(
         }
     }
 
-    internal fun clearOutdated(primary: Throwable?): Throwable? {
+    internal fun beginAttempt() { trackingAttempt = true }
+
+    internal fun completeBuild() {
+        trackingAttempt = false
+        introduced?.clear()
+    }
+
+    internal fun clearAfterAttempt(primary: Throwable?): Throwable? {
+        val failedBuild = primary != null && trackingAttempt
+        trackingAttempt = false
+        val expired = if(failedBuild) detachIntroduced() else detachOutdated()
+        introduced?.clear()
+        if(expired == null) return primary
+
+        // A cleanup can access the open screen's properties. Finish iterating before running it.
+        var failure = primary
+        val wasDiscarding = discardingFailedBuild
+        discardingFailedBuild = wasDiscarding || failedBuild
+        try {
+            for(index in expired.indices) failure = failure.tryCleanup { expired[index].onClear() }
+        } finally {
+            discardingFailedBuild = wasDiscarding
+            expired.clear()
+            expiredScratch = expired
+        }
+        return failure
+    }
+
+    private fun takeExpiredScratch(): ArrayList<TimedProperty<*>> =
+        (expiredScratch ?: ArrayList()).also { expiredScratch = null }
+
+    private fun detachIntroduced(): ArrayList<TimedProperty<*>>? {
+        val added = introduced
+        if(added.isNullOrEmpty()) return null
+        val expired = takeExpiredScratch()
+        for(index in added.indices) map.remove(added[index])?.let { expired.add(it) }
+        return expired
+    }
+
+    private fun detachOutdated(): ArrayList<TimedProperty<*>>? {
         val frameIndex = dataStore.frameIndex
         var expired: ArrayList<TimedProperty<*>>? = null
         val entries = map.values.iterator()
         while(entries.hasNext()) {
             val entry = entries.next()
             if(entry.frameStamp == frameIndex) continue
-            if(expired == null) {
-                expired = expiredScratch ?: ArrayList()
-                expiredScratch = null
-            }
+            if(expired == null) expired = takeExpiredScratch()
             expired.add(entry)
             entries.remove()
         }
-        if(expired == null) return primary
-
-        // A cleanup can access the open screen's properties. Finish iterating before running it.
-        var failure = primary
-        try {
-            for(index in expired.indices) failure = failure.tryCleanup { expired[index].onClear() }
-        } finally {
-            expired.clear()
-            expiredScratch = expired
-        }
-        return failure
+        return expired
     }
 
     /** Run every cleanup, then release the entries and cancel the scope they shared. */
@@ -330,11 +367,9 @@ class PropertyLifeScope internal constructor(
      *
      * If the scope is not accessed every frame, it may be disposed depending on the lifecycle type.
      *
-     * Like a property, the scope **owns its coroutines**, and when it ends follows the life cycle's
-     * death mode: a scope in `local` dies with the frame that stopped reading it (it is the only life
-     * cycle whose entries are cleared one by one); a scope in `stable`/`session`/`static` is the one
-     * scope that life cycle holds, cancelled when the whole life cycle is released - with the screen,
-     * with the root, or never for `static`.
+     * A `local` scope ends when a completed build stops reading its entry. An incomplete build
+     * only cancels scopes for local identities it introduced. The `stable`, `session`, and `static`
+     * scopes are shared within their respective lifetimes: screen, root, and process.
      * For a coroutine that must survive that, take a bigger scope (the root's) instead of this one.
      *
      * ### Correct usage 1: use the built-in scope

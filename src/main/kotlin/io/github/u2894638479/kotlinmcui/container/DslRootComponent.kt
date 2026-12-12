@@ -11,6 +11,7 @@ import io.github.u2894638479.kotlinmcui.input.MouseButton
 import io.github.u2894638479.kotlinmcui.input.PreeditInfo
 import io.github.u2894638479.kotlinmcui.math.Position
 import io.github.u2894638479.kotlinmcui.math.rect.copyFrom
+import java.nio.file.Path
 
 /**
  * The component that represents one root in the tree.
@@ -35,11 +36,13 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
     override val children get() = root.children
 
     override fun globalFocusChanged(newFocus: DslId?, source: FocusSource) {
+        if(root.inputPaused) return
         fun DslChild.Group.f():Unit = forEach { it.children.f();it.globalFocusChanged(newFocus, source) }
         instance.children.f()
     }
 
     override fun globalHoverChanged(newHover: DslId?) {
+        if(root.inputPaused) return
         fun DslChild.Group.f():Unit = forEach { it.children.f();it.globalHoverChanged(newHover) }
         instance.children.f()
     }
@@ -48,6 +51,12 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
     val preeditUsing get() = testHit { it.takeIf { it !== this && it.identity == state.focused } }?.preeditArea != null
 
     val mouse get() = root.input.mouse
+
+    override fun <T> testHit(mouse: Position, get: (DslComponent) -> T?): T? =
+        if(root.inputPaused) null else super.testHit(mouse, get)
+
+    override fun <T> testHit(get: (DslComponent) -> T?): T? =
+        if(root.inputPaused) null else super.testHit(get)
 
     /**
      * Move the focus to whatever this root's own tree has under [mouse], the way a mouse press does.
@@ -63,12 +72,33 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
 
     context(eventModifier: KeyModifiers, mouse: Position)
     override fun mouseDown(mouseButton: MouseButton): Boolean {
+        if(root.inputPaused) return true
         takeFocusUnderPointer()
         return super.mouseDown(mouseButton)
     }
 
+    context(eventModifier: KeyModifiers, mouse: Position)
+    override fun mouseUp(mouseButton: MouseButton) = root.inputPaused || super.mouseUp(mouseButton)
+
+    context(mouse: Position)
+    override fun mouseMove() {
+        if(!root.inputPaused) super.mouseMove()
+    }
+
+    context(mouse: Position)
+    override fun mouseScrollVertical(amount: Double) =
+        if(root.inputPaused) 0.0 else super.mouseScrollVertical(amount)
+
+    context(mouse: Position)
+    override fun mouseScrollHorizontal(amount: Double) =
+        if(root.inputPaused) 0.0 else super.mouseScrollHorizontal(amount)
+
+    context(mouse: Position)
+    override fun dropFiles(files: Array<Path>) = root.inputPaused || super.dropFiles(files)
+
     context(eventModifier: KeyModifiers)
     override fun keyDown(key: Key, scanCode: Int): Boolean {
+        if(root.inputPaused) return key != Key.ESCAPE
         if(super.keyDown(key, scanCode)) return true
         val next = when(key) {
             Key.LEFT -> instance.nextFocusable(state.focused,true) { it.viewHorizontal }
@@ -88,6 +118,11 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
         }
         return false
     }
+
+    context(eventModifier: KeyModifiers)
+    override fun keyUp(key: Key, scanCode: Int) = root.inputPaused || super.keyUp(key, scanCode)
+
+    override fun charTyped(c: Char) = root.inputPaused || super.charTyped(c)
 
     context(backend: DslRootRenderer<RP>, renderParam: RP, mouse: Position)
     override fun <RP> render() {
@@ -117,6 +152,7 @@ internal class DslRootComponent(private val root: DslRoot) : DslScope {
      */
     override fun globalPreedit(info: PreeditInfo) {
         state.setPreedit(info)
+        if(root.inputPaused) return
         if(info.isEmpty) testHit {
             if(it !== this) { it.globalPreedit(info) };null
         } else {

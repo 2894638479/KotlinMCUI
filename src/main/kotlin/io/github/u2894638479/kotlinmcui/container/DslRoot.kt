@@ -171,6 +171,15 @@ class DslRoot(
 
     private val rawChildren = DslChild.GroupImpl()
 
+    internal val inputPaused: Boolean
+        get() {
+            // Keep input from falling through to another page while the failed one is mounted.
+            for(index in rawChildren.indices) {
+                if((rawChildren[index] as? DslScreen)?.frameFailed == true) return true
+            }
+            return false
+        }
+
     internal fun isMounted(screen: DslScreen): Boolean = rawChildren.any { it === screen }
 
     private fun checkMount(child: DslComponent) {
