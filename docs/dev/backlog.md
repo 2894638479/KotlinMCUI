@@ -21,6 +21,7 @@ Core、Minecraft、Web、Window 共用这份清单。成员发现问题、交付
 | V-005 | 已验证编译与重映射，待游戏验证 | 渲染与后端、运行时与输入 | Fabric 1.20.1 使用公开 Core alpha.33 和后端 alpha.20，在干净客户端核对安装前置。接入 OsuCraft 后按 O，验证选歌页按钮文字、点击、搜索、滚动和 Esc 返回；专服不安装 UI。不要把编译或无界面的工厂链接验证当作实机通过。关联 G-021。 |
 | V-006 | 待游戏验证 | 渲染与后端、运行时与输入 | 在 Core alpha.34 和 Fabric 1.20.1 后端 alpha.21 上验证。OsuCraft 不带 Java 桥，按 O 用 Core 的 `createScreen { … }.show()` 开页，向 Mod Menu 返回 `.screen as Screen` 打开配置。分别验证首次显示、子页返回与 Esc 回到游戏或原菜单，再打开应为新实例。[外部开页](../start/create-demo.md) |
 | V-007 | 待核对源码映射 | 渲染与后端 | OsuCraft 隔离工程用 Loom 1.17.21、`implementation(Core)` 和 `modRuntimeOnly(backend)` 时，Mercury 重映射后端源码报无法解析 `DslRootInput`。Core 主包包含该类。核对 IDE 导航和源码映射是否受影响，不以把后端放回编译类路径作为修复。 |
+| V-009 | SPI 35 本地构建与版本解析通过，待装机与公开验证 | 主 agent、渲染与后端 | Core、四个 MC 客户端目标、Web 和 Window 已构建 35.1。隔离构建 Core 和 Fabric 1.20.1 的模拟 35.2，后端 POM 仍指向 35.1。按[发布流程](release.md)留存首版二进制；验证公开坐标、安装与跨代拒绝，后续只换一端，用另一端首版验证开页、交互和关停。V-008 只覆盖原组合。 |
 
 ## 待修的 Bug
 
@@ -62,6 +63,7 @@ Core、Minecraft、Web、Window 共用这份清单。成员发现问题、交付
 | F-012 | 旧 beta 候选，待选 | 渲染与后端、文本与控件 | 是否将通用绘制、控件主题和可选的游戏内容绘制拆开？若重做，对照默认按钮外观和 Minecraft 提示框的留白、边框。变更默认外观需另行确认。[现行后端绘制接口](backend.md#渲染原语与不变量) |
 | F-013 | alpha 依赖策略，待决定 | 主 agent、渲染与后端 | 两个 mod 依赖不兼容的 Core 时，是否要求它们能在同一游戏实例运行？当前 Fabric 由多个 mod 共享一份 Core，客户端或服务端选用匹配的后端。需确定消费方可声明的兼容版本，以及是否需要由同一个游戏后端承载不同版本的 UI。用两个消费方分别核对兼容组合及冲突组合的加载结果。安装体验见 F-014。[现行安装方式](../start/create-project.md) · [后端启动](backend.md) |
 | F-014 | 下载项已确认，打包与安装待验证 | 主 agent、渲染与后端 | 下载页提供单 Core 和 Core + 指定后端。Forge 的 KFF、KLF 构建并列，分别标明所需提供者。按设计在 Fabric 1.20.1、Forge 1.20.1 和 NeoForge 1.21.1 核对启动器安装、手动下载数及业务页面。专用服务端按需验证 headless，旧 Forge 另选打包方式。关联 G-021、G-022。[下载页与发行包](distribution.md) |
+| F-015 | Beta 准入，待只读评审 | 主 agent、各领域负责人 | 按[准入依据](beta.md)梳理公共 API、SPI、行为基线和 1.0 支持范围。只将必须在冻结前修改的项目逐项提交开发者决定；结合 V-009、两个真实消费项目和未决问题评估，不默认批准改造或进入 Beta。 |
 
 ## 怎样维护
 
