@@ -176,17 +176,15 @@ publishMods {
         else -> STABLE
     }
     displayName = "KotlinMCUI $mod_version"
-    // Storefronts list installable pairs, not every game version the platform-neutral jar could support.
-    modLoaders.add("fabric")
+    // Both stores expose independent lists. The release notes give the four valid pairs.
+    modLoaders.addAll("fabric", "forge", "neoforge")
+    val games = listOf("1.20.1", "1.21.1", "26.2")
 
     modrinth {
         accessToken = providers.environmentVariable("MODRINTH_TOKEN")
         projectId = "q8Q5ZFT7"
         requires("kotlinmcui-backend")
-        minecraftVersionRange {
-            start = "1.20.1"
-            end = "1.20.1"
-        }
+        minecraftVersions.addAll(games)
     }
     curseforge {
         accessToken = providers.environmentVariable("CURSEFORGE_TOKEN")
@@ -194,10 +192,7 @@ publishMods {
         requires("kotlinmcui-backend")
         client = true
         server = false
-        minecraftVersionRange {
-            start = "1.20.1"
-            end = "1.20.1"
-        }
+        minecraftVersions.addAll(games)
     }
     github {
         accessToken = providers.environmentVariable("GITHUB_TOKEN")

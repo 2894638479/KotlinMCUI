@@ -2,9 +2,18 @@
 
 ## v1.0.0-alpha.35.1
 
-First SPI 35 candidate. Replace both Core and the Minecraft backend when upgrading from the old numbering scheme. Within this Alpha SPI generation, revisions are independent. Select a backend matching the game, loader and Kotlin provider. The SPI number does not guarantee compatibility of every mod's use of the Core API.
+First SPI 35 Alpha. Install Core with **one matching client backend**. The supported pairs are:
 
-首个 SPI 35 候选。旧组合首次升级须同时更换 Core 和对应后端，之后可在同代独立更新。修复滑块、平铺、滚动及反向选区的行内输入法预编辑问题。
+| Minecraft | Loader | Kotlin provider |
+| --- | --- | --- |
+| 1.20.1 | Fabric | Fabric Language Kotlin |
+| 1.20.1 | Forge | Kotlin for Forge |
+| 1.21.1 | NeoForge | Kotlin for Forge |
+| 26.2 | Fabric | Fabric Language Kotlin |
+
+Fabric also requires Fabric API. Replace both jars when upgrading from the previous numbering scheme. Within Alpha SPI 35, revisions are independent. SPI compatibility does not guarantee every mod's use of the Core API. Fixes slider travel, tiled images, scroll alignment and inline IME composition over a reversed selection.
+
+首个 SPI 35 Alpha。只支持上表四个客户端组合，请安装 Core、一个匹配的后端和对应的 Kotlin 运行库。Fabric 还需要 Fabric API。首次升级须同时更换 Core 和对应后端，之后可在同代独立更新。修复滑块、平铺、滚动及反向选区的行内输入法预编辑问题。
 
 ## v1.0.0-alpha.34
 
