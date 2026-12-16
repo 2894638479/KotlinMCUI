@@ -27,14 +27,21 @@ parent: Backend
 
 例如 `1.0.0-alpha.19+fabric+26.3` 表示：后端 `1.0.0-alpha.19`、Fabric、Minecraft `26.3`。同一个 Minecraft 版本下不同加载器是不同分支，同一加载器的不同 Minecraft 版本也是不同分支。
 
-后端版本与它依赖的核心库版本**无关**：核心库版本写在 `gradle.properties` 的 `kotlinmcui_version` 里，两者各自发布。
+旧版本必须按照对应发布说明配对，例如 Core alpha.34 与 Fabric 1.20.1 后端 alpha.21。**不要用旧版本号猜测兼容范围。**
 
-**后端与核心库是分开发布的，必须成对安装。** 后端的元数据把核心库写成精确版本，装错会在加载时直接报依赖不满足，而不是运行时出错。反方向同样是硬依赖，而且**两侧都一样**：核心库需要 Kotlin 运行时，而运行时用哪一家（Fabric Language Kotlin / Kotlin for Forge / KotlinLangForge）由后端挑选提供；更重要的是框架的每一行代码都要经过后端能力，服务端也不例外——只装核心库不装后端，服务端连一行代码都跑不起来。所以核心库把后端的 mod id 写成 `depends` / `mandatory = true` / `type = "required"`。
+从 SPI 35 候选起，双方都用 `1.0.0-alpha.<SPI>.<修订号>`。同一 Alpha 代号、目标游戏、加载器及 Kotlin 提供者匹配时，Core 和后端可以独立更新修订号。第一次从旧编号升级需要同时换包。SPI 只描述核心库与实现者的契约，不保证消费模组使用的所有 API 不变。
 
-官方目前只有客户端实现。服务端的实现有两条路可选：只提供入口发现（同一份 jar 也允许被客户端加载），或连同窗口管理与渲染一起提供——后者能让一份 jar 跨多个 Minecraft 版本、只按加载器分。
+**作为 Minecraft 模组安装时，核心库与游戏后端相互依赖。** 后端提供平台能力，并指定 Fabric Language Kotlin、Kotlin for Forge 或 KotlinLangForge 等运行库。双方的加载器元数据要求对方存在并满足版本范围，不能只安装核心库。
+
+已有[无界面后端](headless.md)使用旧的配套版本，不属于这次 SPI 35 客户端候选。
 
 ## 支持情况
-一条分支只对应**一个加载器 + 一个 Minecraft 版本**。当前维护七条分支，全部按同一套流程验收（构建通过 + 游戏内预览出图）：
+
+SPI 35 的客户端候选目标为 Fabric 1.20.1、Fabric 26.2、Forge 1.20.1（KFF）和 NeoForge 1.21.1（KFF）。这是构建范围，不等于已经发布或在游戏中验收。
+
+### 旧版移植参考
+
+下面是早期分支的工具链记录，不表示这些分支都已适配同一个 Core：
 
 | 分支 | 加载器 | Minecraft | Java | 构建工具链 |
 | --- | --- | --- | --- | --- |
@@ -46,14 +53,14 @@ parent: Backend
 | `neoforge+kff-1.21.1` | NeoForge | 1.21.1 | 21 | ModDevGradle 2.0.148 + Gradle 9.8.0 |
 | `neoforge-26.3` | NeoForge | 26.3 | 25 | 同上，Kotlin 提供者换成 KotlinLangForge |
 
-`fabric-26.2` 是 `26.3` 的前身（也是当前已发布的那一条），保留但不再跟进新版本。需要新的组合时按[移植](porting)的清单另开分支。
+旧的 `fabric-26.2` 和重新适配的 26.2 候选不是同一份实现。需要新的组合时按[移植](porting)的清单另开分支。
 
 ## 依赖（以 Fabric 分支为例）
 | 依赖 | 说明 |
 | --- | --- |
 | Fabric Loader | 0.19.5 起 |
 | Fabric Language Kotlin | 1.14.1+kotlin.2.4.20 起 |
-| KotlinMCUI（核心库） | 由后端的 `kotlinmcui_version` 精确指定，与后端自身的版本号无关 |
+| KotlinMCUI（核心库） | 以该后端的元数据为准；SPI 35 起要求同代，旧版按原配套版本 |
 | kotlinx-serialization-json | 1.11.0；核心库用它读写配置文件。核心库把它（以及 slf4j、fastutil、coroutines、serialization-core）都声明成**编译期**依赖：运行期由平台提供——Minecraft 自带 slf4j 与 fastutil，Fabric Language Kotlin 内嵌 coroutines 与 serialization。缺少某个库的加载器需要后端把它打进 jar |
 | Fabric API | **必装**：Fabric 上加载模组资源（核心库的语言文件就在其中）的是它的资源加载器。缺了它，打包后的客户端里所有翻译都会退化成键名——开发环境看不出来，因为那里由 Loom 代劳 |
 | Mod Menu | 可选；装了之后后端的配置页（入口点列表）能从 Mod Menu 进入。Fabric 上它没有别的 UI 入口，不装时你自己的页面仍可用 `showScreen` 打开 |

@@ -29,7 +29,7 @@ parent: Backend
 | `fabric_kotlin_version` | Fabric Language Kotlin，版本号要跟 Kotlin 版本对齐（Forge/NeoForge 用的是 `kff_version` / `klf_version`，同样要跟 Kotlin 对齐） |
 | `mod_menu_version` | Mod Menu，可选依赖（只有 Fabric 有） |
 | `java_version` / `toolkit_version` | 游戏要求的 Java 版本：`1.20.1` 是 17、`1.21.1` 是 21、`26.x` 是 25 |
-| `kotlinmcui_version` / `kotlinmcui_version_range` | 核心库，必须与本地构建的 jar 一致 |
+| `spi_version` / `revision` | SPI 35 起分别为兼容代号与后端修订号。编译用同代首版 Core，加载器依赖范围由构建生成。旧分支移植时同步检查双方的 jar 元数据。 |
 
 ### 构建工具链与构建用 JDK
 同一份代码在不同加载器上的可行组合差别很大，先按目标选工具链，再选 Gradle，最后选**构建用的 JDK**——三者互相约束：

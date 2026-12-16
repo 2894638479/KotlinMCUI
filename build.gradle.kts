@@ -14,7 +14,12 @@ fun gradleProperty(name: String) = providers.gradleProperty(name).get()
 val maven_group = gradleProperty("maven_group")
 val archives_base_name = gradleProperty("archives_base_name")
 val license = gradleProperty("license")
-val mod_version = gradleProperty("mod_version")
+val spi = gradleProperty("spi_version").toInt().also { require(it in 1 until Int.MAX_VALUE) }
+val revision = gradleProperty("revision").toInt().also { require(it > 0) }
+val versionLine = "1.0.0-alpha"
+val mod_version = "$versionLine.$spi.$revision"
+val backendFloor = "$versionLine.$spi.1"
+val nextSpi = "$versionLine.${spi + 1}"
 val mod_id = gradleProperty("mod_id")
 val mod_name = gradleProperty("mod_name")
 val mod_description = gradleProperty("mod_description")
@@ -108,7 +113,8 @@ tasks.processResources {
     val map = mapOf(
         "license" to license,
         "mod_version" to mod_version,
-        "fabric_backend_min_version" to gradleProperty("fabric_backend_min_version"),
+        "fabric_backend_range" to ">=$backendFloor <$nextSpi",
+        "forge_backend_range" to "[$backendFloor,$nextSpi)",
         "mod_id" to mod_id,
         "mod_name" to mod_name,
         "mod_description" to mod_description,

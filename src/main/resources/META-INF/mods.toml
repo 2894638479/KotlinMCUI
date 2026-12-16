@@ -19,6 +19,6 @@ logoFile = "${icon}"
 [[dependencies.${mod_id}]]
 modId = "kotlinmcuibackend"
 mandatory = true
-versionRange = "[0,)"
+versionRange = "${forge_backend_range}"
 ordering = "NONE"
 side = "BOTH"

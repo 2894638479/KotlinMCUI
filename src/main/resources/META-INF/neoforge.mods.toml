@@ -20,6 +20,6 @@ iconFile = "${icon}"
 [[dependencies.${mod_id}]]
 modId = "kotlinmcuibackend"
 type = "required"
-versionRange = "[0,)"
+versionRange = "${forge_backend_range}"
 ordering = "NONE"
 side = "BOTH"

@@ -22,17 +22,19 @@ parent: Dev
 
 历史提交记录了两次 `TestLayoutPage` 观察。Core `f8d1a91` 的提交记录为 Minecraft 1.20.1 私有游戏目录，帧中位数 6186→3058 µs。后端 `a7a7fa2` 的提交记录明确取 30 个稳态帧，帧中位数 5116→3306 µs，提交相关时间 1841→421 µs。两份记录均报告提交 41→5、类型交替 38→3 和有限页面的像素一致性。耗时是墙钟数据。完整计数说明在后端 `docs/dev/draw-reorder.md`。本次基线的 Minecraft 人工验收按操作单独记录。[测试记录](testing.md)
 
-## 26.2 移植（Core alpha.34）
+## 26.2 移植
+
+最初实机验证用 Core alpha.34 与后端 alpha.22。分支名保留，当前候选按 [SPI 35](release.md) 构建，安装与兼容验证另见 V-009。
 
 后端仓库 `port/spi34-fabric262` 与 1.20.1 共用 Core 的接口，不再用旧的聚合对象。Fabric `main` 只安装元数据；客户端构造结束后发布工具、执行入口并创建游戏 Root。外部建页、DSL 子页与可选的 Mod Menu 入口使用同一个屏幕工厂。原生屏幕由 `Minecraft.gui` 管理。
 
-26.2 在 `Gui.extractRenderState` 调用原版 `applyCursor` **之前**插入 DSL 绘制，不替换光标处理。加载完成且覆盖层消失后才提交。游戏稍后才消费顶点，因此必须在提交时保存位姿和裁剪，复制 Core 下一次调用会复用的三角形数组。此版本可接收原生预编辑，不能据此推断旧版本亦可用。实机验证见 [V-008](backlog.md#待进行的测试)。
+26.2 在 `Gui.extractRenderState` 调用原版 `applyCursor` **之前**插入 DSL 绘制，不替换光标处理。加载完成且覆盖层消失后才提交。游戏稍后才消费顶点，因此必须在提交时保存位姿和裁剪，复制 Core 下一次调用会复用的三角形数组。此版本可接收原生预编辑，不能据此推断旧版本亦可用。实机验证见 [V-008](backlog.md#结项记录)。
 
 ## 26.x 适配背景
 
 以下机制来自较早的 26.x 文档，移植时须按目标分支核对。
 
-### 旧版组装方式（不适用于 Core alpha.34）
+### 旧版组装方式（不适用于 Core alpha.34 和 SPI 35）
 后端要填的是四个互相独立的职责接口：渲染、环境元数据、平台工具、输入。实现上是**一个薄聚合对象 + 接口委托**：
 
 - 每个职责各自是一个单例实现（渲染器、元数据、工具、输入），**互不引用**，也不引用聚合对象本身；
@@ -108,7 +110,7 @@ HUD 从第一帧就画（加载界面上也会画覆盖层），所以它正是�
 
 ## Fabric 1.20.1 发布
 
-后端的 `release.yml` 在推送 `v*` 标签时运行。`assertReleaseTag` 核对标签与该分支构建的完整版本，依照 `v<版本>` 将其中的 `+` 换成 `-`。通过后才调用 `publishMods`，向 Modrinth、CurseForge 和 GitHub 发布。同一提交的普通分支推送只触发 CI。
+后端的 `release.yml` 在推送 `v*-fabric-1.20.1` 标签时运行。`assertReleaseTag` 核对标签与该分支构建的完整版本，依照 `v<版本>` 将其中的 `+` 换成 `-`。通过后才调用 `publishMods`，向 Modrinth、CurseForge 和 GitHub 发布。同一提交的普通分支推送只触发 CI。
 
 发布类型按 `mod_version` 中的 SNAPSHOT、alpha、beta 或正式版本选择。Fabric Language Kotlin 提供 Kotlin 运行库等依赖，Core 公共签名与内部实现的依赖范围见[编译期依赖](adr/0002-compile-time-dependencies.md)。本地预览带默认参数的页面还需要能加载 `kotlin-reflect`。[预览参数决策](adr/0001-preview-parameterised-pages.md)
 

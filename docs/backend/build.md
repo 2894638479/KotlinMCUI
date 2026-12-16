@@ -6,24 +6,19 @@ parent: Backend
 
 # 构建与运行
 
-## 两个仓库要放在一起
-后端的构建脚本会优先使用**本地构建出来的核心库 jar**，找不到才回退到远程仓库：
+## 选择编译用的 Core
 
-- 找得到 `../kotlinmcui/build/libs/kotlinmcui-<版本>.jar`（和对应的 `-sources.jar`）时用它，源码包只参与编译；
-- 找不到时改为从 JitPack 拉 `com.github.2894638479:KotlinMCUI:v<版本>`，而那个版本必须已经发布过。
+SPI 35 候选分支从 `gradle.properties` 的 `spi_version` 推导 Core 编译版本，固定为同代首版（例如 `1.0.0-alpha.35.1`）。`revision` 只影响当前项目的产物。后端不能使用较新修订才有的符号，否则只升级后端就可能无法启动。旧分支按照各自的版本配置构建。
 
-所以本地开发时两个仓库必须是**同级目录**，且名字分别为 `kotlinmcui` 与 `kotlinmcui-backend`：
+本地开发的目录示例：
 
 ```
 <工作目录>/
-├── kotlinmcui/           核心库
+├── kotlinmcui/           同代首版 Core
 └── kotlinmcui-backend/   后端
 ```
 
-后端 `gradle.properties` 里的 `kotlinmcui_version` 必须与核心库 `gradle.properties` 里的 `mod_version` **完全一致**，否则本地 jar 找不到、构建会退化成远程依赖（可能解析到已发布的旧版本）。因此修改核心库接口后，正确顺序是：
-
-1. 在核心库目录执行 `./gradlew build`；
-2. 再在后端目录构建。
+先在对应首版 Core 的检出中执行 `./gradlew jar sourcesJar`，再构建后端。确认主包和源码包均在 `../kotlinmcui/build/libs/`，不要把新修订重命名成首版。无同级目录时从 JitPack 解析 `com.github.2894638479:KotlinMCUI:v<首版版本>`，须等该版本公开。缺包时部分分支直接报错，部分会回退远程，须核对实际编译来源。
 
 ## 产物
 两个仓库都用同一套命名规则：

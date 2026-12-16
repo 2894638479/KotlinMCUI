@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.0.0-alpha.35.1
+
+First SPI 35 candidate. Replace both Core and the Minecraft backend when upgrading from the old numbering scheme. Within this Alpha SPI generation, revisions are independent. Select a backend matching the game, loader and Kotlin provider. The SPI number does not guarantee compatibility of every mod's use of the Core API.
+
+首个 SPI 35 候选。旧组合首次升级须同时更换 Core 和对应后端，之后可在同代独立更新。修复滑块、平铺、滚动及反向选区的行内输入法预编辑问题。
+
 ## v1.0.0-alpha.34
 
 For Fabric 1.20.1 use KotlinMCUI-backend `1.0.0-alpha.21+fabric+1.20.1`. Upgrade both jars together. Other Minecraft versions should keep their existing pair.
