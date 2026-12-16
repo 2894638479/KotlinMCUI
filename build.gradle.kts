@@ -90,6 +90,8 @@ java {
 }
 
 val sourcesJar = tasks.named<org.gradle.jvm.tasks.Jar>("sourcesJar").get()
+// The Fabric 1.20.1 sibling rejects sources that predate the binary on a cold build.
+sourcesJar.mustRunAfter(tasks.jar)
 sourcesJar.exclude("fabric.mod.json")
 sourcesJar.exclude("META-INF/mods.toml")
 sourcesJar.exclude("META-INF/neoforge.mods.toml")
