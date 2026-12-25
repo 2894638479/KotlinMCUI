@@ -1,0 +1,45 @@
+name: Correct Core 35.1 environment
+on:
+  push:
+    branches: ['release/alpha.35.1-core-metadata']
+    paths: ['.github/workflows/core-sides-35.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  correct:
+    if: github.repository == '2894638479/KotlinMCUI' && github.ref == 'refs/heads/release/alpha.35.1-core-metadata'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Update the existing Modrinth version, not the files
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+        run: |
+          python3 -I - <<'PY'
+          from hashlib import sha256
+          from http.client import HTTPSConnection
+          from pathlib import Path
+          import json, os
+          path = "/v3/version/ESe79wA4"
+          api = HTTPSConnection("api.modrinth.com", timeout=30)
+          headers = {"User-Agent": "2894638479/KotlinMCUI/35.1"}
+          api.request("GET", path, headers=headers)
+          old = json.load(api.getresponse())
+          assert old["project_id"] == "q8Q5ZFT7" and old["version_number"] == "1.0.0-alpha.35.1"
+          main, = [f for f in old["files"] if f["primary"]]
+          assert main["hashes"]["sha512"] == "fe9bec25eb8a13b4265ee0059ca312a9e3b0c3b9132a4f008ebf82b3f60e12bc91a6c850ec0032979f891852c7396bfbeda7ea10f4f0d09532aeeda477ce31d4"
+          notes = Path("CHANGELOG.md").read_text().split("## v1.0.0-alpha.35.1\n", 1)[1].split("\n## ", 1)[0].strip()
+          assert "Headless" in notes
+          if old["environment"] == "client_or_server" and old["changelog"] == notes:
+              raise SystemExit()
+          assert old["environment"] == "client_only"
+          assert sha256(old["changelog"].encode()).hexdigest() == "c5e3058607b36006ae5f3edfe2ec85e1a1ba673c939199f6ce5bb3b6fc88931b"
+          headers.update({"Authorization": os.environ["MODRINTH_TOKEN"], "Content-Type": "application/json"})
+          api.request("PATCH", path, json.dumps({"environment": "client_or_server", "changelog": notes}), headers)
+          response = api.getresponse()
+          assert response.status == 204, response.status
+          PY
