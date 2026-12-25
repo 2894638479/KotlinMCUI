@@ -176,13 +176,14 @@ publishMods {
         else -> STABLE
     }
     displayName = "KotlinMCUI $mod_version"
-    // Both stores expose independent lists. The release notes give the four valid pairs.
+    // Core runs on either side. The matching backend determines the supported use case.
     modLoaders.addAll("fabric", "forge", "neoforge")
     val games = listOf("1.20.1", "1.21.1", "26.2")
 
     modrinth {
         accessToken = providers.environmentVariable("MODRINTH_TOKEN")
         projectId = "q8Q5ZFT7"
+        environment = CLIENT_OR_SERVER
         requires("kotlinmcui-backend")
         minecraftVersions.addAll(games)
     }
@@ -191,7 +192,7 @@ publishMods {
         projectId = "1460598"
         requires("kotlinmcui-backend")
         client = true
-        server = false
+        server = true
         minecraftVersions.addAll(games)
     }
     github {

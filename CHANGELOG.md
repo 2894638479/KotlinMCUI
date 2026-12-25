@@ -2,18 +2,21 @@
 
 ## v1.0.0-alpha.35.1
 
-First SPI 35 Alpha. Install Core with **one matching client backend**. The supported pairs are:
+First SPI 35 Alpha. Install Core with **one matching backend** on the client or dedicated server that needs it. A bundle already includes both. Do not install both a bundle and the separate jars.
 
-| Minecraft | Loader | Kotlin provider |
-| --- | --- | --- |
-| 1.20.1 | Fabric | Fabric Language Kotlin |
-| 1.20.1 | Forge | Kotlin for Forge |
-| 1.21.1 | NeoForge | Kotlin for Forge |
-| 26.2 | Fabric | Fabric Language Kotlin |
+| Minecraft | Loader | In-game UI / 游戏内界面 | Headless / 无界面 |
+| --- | --- | --- | --- |
+| 1.20.1, 26.2 | Fabric | FLK + Fabric API | FLK |
+| 1.20.1 | Forge | KFF 4.12.0 **or** KLF + Preloading Tricks | KLF + Preloading Tricks |
+| 1.21.1 | NeoForge | KFF 5.12.0 | Bundled runtime / 已含运行库 |
 
-Fabric also requires Fabric API. Replace both jars when upgrading from the previous numbering scheme. Within Alpha SPI 35, revisions are independent. SPI compatibility does not guarantee every mod's use of the Core API. Fixes slider travel, tiled images, scroll alignment and inline IME composition over a reversed selection.
+Tested / 实测：FLK = Fabric Language Kotlin 1.14.1+kotlin.2.4.20; KFF = Kotlin for Forge; KLF = KotlinLangForge 2.15.0 with Preloading Tricks 4.0.1.
 
-首个 SPI 35 Alpha。只支持上表四个客户端组合，请安装 Core、一个匹配的后端和对应的 Kotlin 运行库。Fabric 还需要 Fabric API。首次升级须同时更换 Core 和对应后端，之后可在同代独立更新。修复滑块、平铺、滚动及反向选区的行内输入法预编辑问题。
+The in-game UI backend is client-only. Headless runs independently on either side without an in-game UI. A client-only mod does not require installing KotlinMCUI on the server. [Fabric, NeoForge, Forge KFF](https://github.com/2894638479/KotlinMCUI-backend/releases/tag/v1.0.0-alpha.35.1-bundles) · [Forge KLF](https://github.com/2894638479/KotlinMCUI-backend/releases/tag/v1.0.0-alpha.35.1-bundles-forge-klf)
+
+Replace both jars when upgrading from the previous numbering scheme. Within Alpha SPI 35, revisions are independent. SPI compatibility does not guarantee every mod's use of the Core API. Fixes slider travel, tiled images, scroll alignment and inline IME composition over a reversed selection.
+
+首个 SPI 35 Alpha。只在需要的端安装 Core、一个匹配的后端和相应前置。整合包已含 Core 与后端。游戏内图形后端只用于客户端；Headless 可在客户端或专服独立运行，不提供游戏内界面。仅客户端使用 UI 时无需在专服安装。首次升级须同时更换 Core 和对应后端，之后可在同代独立更新。修复滑块、平铺、滚动及反向选区的行内输入法预编辑问题。
 
 ## v1.0.0-alpha.34
 
